@@ -1,5 +1,5 @@
 // Saltmarket service worker. Pages: network first (so updates arrive), everything else: cache first.
-const CACHE = 'saltmarket-20261202-0048-817dfcd6';
+const CACHE = 'saltmarket-20261212-1645-c534ec70';
 const LIB = 'https://cdn.jsdelivr.net/npm/ggwave@0.4.0/ggwave.js';
 const CORE = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 self.addEventListener('install', e => {
@@ -15,7 +15,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.hostname.endsWith('ntfy.sh')) return;          // live relay: never cache
+  if (url.hostname.endsWith('ntfy.sh') || url.hostname.startsWith('game-relay.')) return;   // live relay and alerts: never cache
   if (req.mode === 'navigate') {
     e.respondWith(fetch(req).then(r => { if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put('index.html', copy)); } return r; })
       .catch(() => caches.match('index.html', {ignoreSearch: true})));

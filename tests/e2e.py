@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """End-to-end tests with Playwright (Python) driving the installed Google Chrome at phone size.
-Two browser contexts = two phones. A tiny local mock of ntfy (POST + SSE + JSON alerts) stands in for the relay.
+Two browser contexts = two phones. tests/mock_relay.py stands in for the game relay (POST + WebSocket) and for ntfy.sh (JSON alerts).
 Run: <venv>/bin/python tests/e2e.py [--only name] [--shots DIR]
 """
 import json, os, random, struct, sys, tempfile, threading, time, shutil, urllib.request
@@ -15,61 +15,22 @@ ONLY = sys.argv[sys.argv.index('--only') + 1] if '--only' in sys.argv else None
 PHONE = {'width': 390, 'height': 844}
 results = []
 
-# ---------------- mock ntfy relay ----------------
-class Relay:
-    def __init__(self): self.msgs = {}; self.alerts = []; self.cv = threading.Condition(); self.seq = 0; self.posts = 0
-    def add(self, topic, message):
-        with self.cv:
-            self.seq += 1; self.msgs.setdefault(topic, []).append({'id': 'm%d' % self.seq, 'time': int(time.time()), 'event': 'message', 'topic': topic, 'message': message})
-            self.cv.notify_all()
-    def clear(self):
-        with self.cv: self.msgs.clear(); self.cv.notify_all()
-RELAY = Relay()
-class RelayHandler(BaseHTTPRequestHandler):
-    protocol_version = 'HTTP/1.1'
-    def log_message(self, *a): pass
-    def cors(self):
-        self.send_header('Access-Control-Allow-Origin', '*'); self.send_header('Access-Control-Allow-Headers', '*'); self.send_header('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
-    def do_OPTIONS(self):
-        self.send_response(204); self.cors(); self.send_header('Content-Length', '0'); self.end_headers()
-    def ok(self, body=b'{}'):
-        self.send_response(200); self.cors(); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
-    def do_POST(self):
-        n = int(self.headers.get('Content-Length') or 0); body = self.rfile.read(n).decode('utf-8', 'replace')
-        RELAY.posts += 1
-        if self.path == '/__clear': RELAY.clear(); return self.ok()
-        if self.path == '/':
-            d = json.loads(body); RELAY.alerts.append(d); RELAY.add(d.get('topic', ''), d.get('message', '')); return self.ok()
-        RELAY.add(self.path.strip('/'), body); self.ok()
-    def do_GET(self):
-        if not self.path.split('?')[0].endswith('/sse'):
-            return self.ok(b'{"ok":true}')
-        topic = self.path.split('?')[0].strip('/')[:-len('/sse')].strip('/')
-        self.send_response(200); self.cors(); self.send_header('Content-Type', 'text/event-stream'); self.send_header('Cache-Control', 'no-cache'); self.send_header('Connection', 'close'); self.end_headers()
-        i = 0; last = time.time()
-        try:
-            self.wfile.write(b'data: {"event":"open"}\n\n'); self.wfile.flush()
-            while True:
-                with RELAY.cv:
-                    lst = RELAY.msgs.get(topic, [])
-                    if i > len(lst): i = 0          # relay was cleared
-                    new = lst[i:]; i = len(lst)
-                    if not new: RELAY.cv.wait(0.5)
-                for m in new: self.wfile.write(('data: ' + json.dumps(m) + '\n\n').encode()); self.wfile.flush()
-                if time.time() - last > 10: self.wfile.write(b': keepalive\n\n'); self.wfile.flush(); last = time.time()
-        except (BrokenPipeError, ConnectionResetError, OSError): pass
+# ---------------- mock game relay (moves) + ntfy alerts: tests/mock_relay.py ----------------
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mock_relay import RELAY, serve_relay
 
 def serve(handler, port):
     s = ThreadingHTTPServer(('127.0.0.1', port), handler); s.daemon_threads = True
     threading.Thread(target=s.serve_forever, daemon=True).start(); return s
 class Quiet(SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
-SITE_PORT, RELAY_PORT = 8793, 8794
-serve(partial(Quiet, directory=ROOT), SITE_PORT); serve(RelayHandler, RELAY_PORT)
+# free ports picked by the system (fixed ones clash with other local servers); SITE_PORT / RELAY_PORT to pin them
+_site = serve(partial(Quiet, directory=ROOT), int(os.environ.get('SITE_PORT') or 0)); _relay = serve_relay(int(os.environ.get('RELAY_PORT') or 0))
+SITE_PORT, RELAY_PORT = _site.server_address[1], _relay.server_address[1]
 URL = 'http://127.0.0.1:%d/' % SITE_PORT
-INIT = """(() => { const R='http://127.0.0.1:%d';
+INIT = """(() => { const R='http://127.0.0.1:%d'; window.__RELAY=R;
   const of=window.fetch; window.fetch=(u,o)=>of(typeof u==='string'?u.replace('https://ntfy.sh',R):u,o);
-  const OE=window.EventSource; const NE=function(u,o){ return new OE(String(u).replace('https://ntfy.sh',R),o); }; NE.prototype=OE.prototype; window.EventSource=NE;
+  window.__hide=h=>{ Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>h?'hidden':'visible'}); Object.defineProperty(document,'hidden',{configurable:true,get:()=>!!h}); document.dispatchEvent(new Event('visibilitychange')); };
   window.__flashes=0; const watch=()=>new MutationObserver(ms=>{ for(const m of ms) for(const n of m.addedNodes) if(n.classList&&n.classList.contains('turnflash')) window.__flashes++; }).observe(document.documentElement,{childList:true,subtree:true});
   if(document.documentElement) watch(); else document.addEventListener('readystatechange', watch, {once:true});
 })();""" % RELAY_PORT
@@ -300,6 +261,19 @@ def t_alerts(browser):
     # round 1's opener is random: if B opens, B plays until it's A's turn
     while B.ev('() => window.__SM.E.actor(window.__SM.S)') == 'B':
         dismiss(B); a = choose(B, rng); m0 = B.moves(); ui_do(B, a); wait_moves(B, m0 + 1, 5); wait_moves(A, m0 + 1, 10)
+    # B has the game open in front of it: no push when the turn passes to B
+    A.page.wait_for_function('() => window.__SM.NET.here("B")', timeout=20000)
+    RELAY.alerts.clear(); dismiss(A)
+    while A.ev('() => window.__SM.E.actor(window.__SM.S)') == 'A':
+        a = choose(A, rng); m0 = A.moves(); ui_do(A, a); wait_moves(A, m0 + 1, 5)
+    wait_moves(B, A.moves(), 10); time.sleep(1.5)
+    check('alerts: no push while the other phone is looking at the game', not RELAY.alerts, RELAY.alerts)
+    # B plays back to A, then puts the phone away (page hidden)
+    while B.ev('() => window.__SM.E.actor(window.__SM.S)') == 'B':
+        dismiss(B); a = choose(B, rng); m0 = B.moves(); ui_do(B, a); wait_moves(B, m0 + 1, 5); wait_moves(A, m0 + 1, 10)
+    B.ev('() => window.__hide(true)')
+    A.page.wait_for_function('() => !window.__SM.NET.here("B")', timeout=10000)
+    check('alerts: a hidden phone counts as away', True)
     RELAY.alerts.clear(); dismiss(A)
     # A plays until the turn passes to B
     while A.ev('() => window.__SM.E.actor(window.__SM.S)') == 'A':
@@ -333,6 +307,28 @@ def t_alerts(browser):
     check('alerts: after relay expiry a new copy recovers via catch-up request', ok and D.hash() == A.hash(), (D.moves(), A.moves()))
     no_errors('alerts', A, B, C, D)
     for p in (A, B, C, D): p.ctx.close()
+
+def t_relay(browser):
+    """The game relay: a dropped connection comes back by itself and fetches only what it missed; a relay that has
+    forgotten the game (as on the switch from ntfy.sh, or after 30 quiet days) is refilled by the phone that reopens."""
+    A = Phone(new_ctx(browser), 'A4'); B = Phone(new_ctx(browser), 'B4'); rng = random.Random(21)
+    code = host_online(A, 'Ana'); join_online(B, 'Ben', code)
+    A.page.wait_for_function('() => window.__SM.G.joined', timeout=10000)
+    ok = play_two(A, B, rng, 6, label='relay'); check('relay: first moves in step', ok)
+    topic = A.ev('() => window.__SM.NET.topicOf(window.__SM.G.gid)')
+    check('relay: both phones hold a socket', len(RELAY.sockets(topic)) == 2, len(RELAY.sockets(topic)))
+    RELAY.drop(topic)
+    A.page.wait_for_function('() => window.__SM.NET.status === "online"', timeout=15000)
+    B.page.wait_for_function('() => window.__SM.NET.status === "online"', timeout=15000)
+    check('relay: both reconnect after a dropped connection', len(RELAY.sockets(topic)) == 2)
+    ok = play_two(A, B, rng, 6, label='relay'); check('relay: moves flow again after reconnecting', ok)
+    # the relay forgets the game; B closes and reopens it: A answers B's catch-up request
+    RELAY.clear(); n = A.moves(); h = A.hash()
+    B.page.reload(); B.page.wait_for_function('() => window.__SM.G && window.__SM.NET.status === "online"', timeout=15000); dismiss(B)
+    ok = play_two(A, B, rng, 4, label='relay'); check('relay: play continues after the relay forgot the game', ok and A.moves() > n)
+    check('relay: a reload on the same game in step', A.hash() == B.hash())
+    check('relay: messages reached the relay as one game topic', topic.startswith('saltmarket-' + code + '-'), topic)
+    no_errors('relay', A, B); A.ctx.close(); B.ctx.close()
 
 def t_reopen(pw):
     d = tempfile.mkdtemp(prefix='sm-persist-'); rng = random.Random(9)
@@ -425,7 +421,7 @@ def t_sound(pw, proto='GGWAVE_PROTOCOL_ULTRASOUND_FAST'):
     return ok
 
 TESTS = [('onephone', lambda pw, b: t_onephone_full(b)), ('online', lambda pw, b: t_online(b)), ('upgrade', lambda pw, b: t_upgrade(b)),
-         ('alerts', lambda pw, b: t_alerts(b)), ('reopen', lambda pw, b: t_reopen(pw)), ('offline', lambda pw, b: t_offline(b)),
+         ('alerts', lambda pw, b: t_alerts(b)), ('relay', lambda pw, b: t_relay(b)), ('reopen', lambda pw, b: t_reopen(pw)), ('offline', lambda pw, b: t_offline(b)),
          ('sound', lambda pw, b: t_sound(pw) or t_sound(pw, 'GGWAVE_PROTOCOL_AUDIBLE_FAST'))]
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel='chrome', headless=True)
