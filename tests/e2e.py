@@ -27,13 +27,22 @@ class Quiet(SimpleHTTPRequestHandler):
 # free ports picked by the system (fixed ones clash with other local servers); SITE_PORT / RELAY_PORT to pin them
 _site = serve(partial(Quiet, directory=ROOT), int(os.environ.get('SITE_PORT') or 0)); _relay = serve_relay(int(os.environ.get('RELAY_PORT') or 0))
 SITE_PORT, RELAY_PORT = _site.server_address[1], _relay.server_address[1]
-URL = 'http://127.0.0.1:%d/' % SITE_PORT
+# LIVE=https://jeremyeic.github.io/saltmarket/ plays the published site through the real game relay (alerts stay mocked)
+LIVE = os.environ.get('LIVE')
+URL = LIVE or 'http://127.0.0.1:%d/' % SITE_PORT
 INIT = """(() => { const R='http://127.0.0.1:%d'; window.__RELAY=R;
   const of=window.fetch; window.fetch=(u,o)=>of(typeof u==='string'?u.replace('https://ntfy.sh',R):u,o);
   window.__hide=h=>{ Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>h?'hidden':'visible'}); Object.defineProperty(document,'hidden',{configurable:true,get:()=>!!h}); document.dispatchEvent(new Event('visibilitychange')); };
   window.__flashes=0; const watch=()=>new MutationObserver(ms=>{ for(const m of ms) for(const n of m.addedNodes) if(n.classList&&n.classList.contains('turnflash')) window.__flashes++; }).observe(document.documentElement,{childList:true,subtree:true});
   if(document.documentElement) watch(); else document.addEventListener('readystatechange', watch, {once:true});
 })();""" % RELAY_PORT
+if LIVE: INIT = INIT.replace(" window.__RELAY=R;", "").replace("window.fetch=(u,o)=>of(typeof u==='string'?u.replace('https://ntfy.sh',R):u,o);", "")
+def _fake_ntfy(route, request):
+    """LIVE: turn alerts are caught here instead of reaching ntfy.sh (an https page can't reach the local mock)."""
+    if request.method == 'POST':
+        try: RELAY.alerts.append(json.loads(request.post_data or '{}'))
+        except ValueError: pass
+    route.fulfill(status=200, body='{}', headers={'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json'})
 
 # ---------------- helpers ----------------
 class Phone:
@@ -52,7 +61,9 @@ class Phone:
 
 def new_ctx(browser, **kw):
     ctx = browser.new_context(viewport=PHONE, device_scale_factor=2, service_workers='block', permissions=['microphone', 'clipboard-read', 'clipboard-write'], **kw)
-    ctx.add_init_script(INIT); return ctx
+    ctx.add_init_script(INIT)
+    if LIVE: ctx.route('https://ntfy.sh/**', _fake_ntfy)
+    return ctx
 
 def bar(ph):
     """Close any open sheet or the final scores so the board and top bar are reachable."""
