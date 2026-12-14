@@ -251,7 +251,15 @@ def t_upgrade(browser):
         a = choose(A, rng); m0 = A.moves(); ui_do(A, a); wait_moves(A, m0 + 1, 5)
     bar(A); A.click('[data-act=menu]'); A.click('[data-act=upgrade]'); A.click('[data-act=upseat][data-s="A"]'); A.click('[data-act=upgo]')
     code = A.ev('() => window.__SM.G.gid')
-    join_online(B, 'Ben', code)
+    # the game already has moves, so the second phone asks which player it is; the guest seat is still open
+    B.page.goto(URL); B.page.fill('#myname', 'Ben'); B.click('[data-act=joinnet]'); B.page.fill('#jcode', code); B.click('[data-act=joingo]')
+    B.page.wait_for_selector('[data-act=seatpick]', timeout=20000)
+    labels = B.page.locator('[data-act=seatpick]').all_inner_texts()
+    check('upgrade: the second phone offers the open seat under its own name', any('Join as Ben' in l for l in labels), labels)
+    B.page.locator('[data-act=seatpick][data-s=B]').click()
+    B.page.wait_for_function('() => window.__SM.G.mySeat', timeout=10000)
+    A.page.wait_for_function('() => window.__SM.G.joined', timeout=10000)
+    check('upgrade: the host learns the guest name', A.ev('() => window.__SM.G.names.B') == 'Ben')
     ok = wait_moves(B, A.moves(), 15); time.sleep(0.3)
     check('upgrade: second phone catches up on every move', ok and A.hash() == B.hash(), (A.moves(), B.moves()))
     check('upgrade: guest got the other seat', B.ev('() => window.__SM.G.mySeat') == 'B')
@@ -340,6 +348,48 @@ def t_relay(browser):
     check('relay: a reload on the same game in step', A.hash() == B.hash())
     check('relay: messages reached the relay as one game topic', topic.startswith('saltmarket-' + code + '-'), topic)
     no_errors('relay', A, B); A.ctx.close(); B.ctx.close()
+
+def t_seat(browser):
+    """A phone that enters the code of a game already under way asks which player it is and takes over that side
+    (no new name, no new guest); a fresh invite still joins without asking; it also works after the relay forgot the game."""
+    A = Phone(new_ctx(browser), 'A6'); B = Phone(new_ctx(browser), 'B6'); rng = random.Random(33)
+    code = host_online(A, 'Ana'); join_online(B, 'Ben', code)
+    check('seat: a fresh invite joins as the guest without asking', B.ev('() => window.__SM.G.mySeat') == 'B' and not B.visible('[data-act=seatpick]'))
+    A.page.wait_for_function('() => window.__SM.G.joined', timeout=10000)
+    ok = play_two(A, B, rng, 5, label='seat'); check('seat: first moves in step', ok)
+    names = lambda ph: ph.ev('() => window.__SM.G.names')
+    def join_code(ph, name):
+        ph.page.goto(URL); ph.page.fill('#myname', name); ph.click('[data-act=joinnet]'); ph.page.fill('#jcode', code); ph.click('[data-act=joingo]')
+        ph.page.wait_for_selector('[data-act=seatpick]', timeout=20000)
+        return ph.page.locator('[data-act=seatpick]').all_inner_texts()
+    # a new phone with another name takes over Ana's side
+    C = Phone(new_ctx(browser), 'C6'); labels = join_code(C, 'Cyd')
+    check('seat: the picker names both players', any('Ana' in l for l in labels) and any('Ben' in l for l in labels), labels)
+    time.sleep(1); C.shot('seat-picker')
+    C.page.locator('[data-act=seatpick][data-s=A]').click()
+    C.page.wait_for_function('() => window.__SM.G.mySeat === "A"', timeout=10000)
+    wait_moves(C, A.moves()); time.sleep(0.6)
+    check('seat: the new phone is in step', C.hash() == A.hash(), (C.hash(), A.hash()))
+    check('seat: the new phone holds the host seat', C.ev('() => window.__SM.G.role') == 'host')
+    check('seat: names unchanged on every phone', names(A) == names(B) == names(C) == {'A': 'Ana', 'B': 'Ben'}, (names(A), names(B), names(C)))
+    errs = A.errors[:]; A.ctx.close()          # the old phone is gone: play on with the new one
+    ok = play_two(C, B, rng, 4, label='seat-new'); check('seat: the new phone and the guest play on', ok)
+    if not LIVE:
+        # the relay forgets the game; one more phone takes over Ben's side while the others are open
+        RELAY.clear()
+        D = Phone(new_ctx(browser), 'D6'); labels = join_code(D, 'Dee')
+        check('seat: after the relay forgot, the picker still names both players', any('Ana' in l for l in labels) and any('Ben' in l for l in labels), labels)
+        D.page.locator('[data-act=seatpick][data-s=B]').click()
+        D.page.wait_for_function('() => window.__SM.G.mySeat === "B"', timeout=10000)
+        wait_moves(D, C.moves()); time.sleep(0.6)
+        check('seat: that phone catches up on every move', D.hash() == C.hash() and D.moves() == C.moves(), (D.moves(), C.moves()))
+        errs += B.errors; B.ctx.close()
+        ok = play_two(C, D, rng, 4, label='seat-forgot'); check('seat: play goes on with two replacement phones', ok)
+        check('seat: names still unchanged', names(C) == names(D) == {'A': 'Ana', 'B': 'Ben'}, (names(C), names(D)))
+        no_errors('seat', C, D); D.ctx.close()
+    else: errs += B.errors; B.ctx.close(); no_errors('seat', C)
+    check('seat: no console errors on the old phones', not errs, errs[:5])
+    C.ctx.close()
 
 def t_reopen(pw):
     d = tempfile.mkdtemp(prefix='sm-persist-'); rng = random.Random(9)
@@ -432,7 +482,7 @@ def t_sound(pw, proto='GGWAVE_PROTOCOL_ULTRASOUND_FAST'):
     return ok
 
 TESTS = [('onephone', lambda pw, b: t_onephone_full(b)), ('online', lambda pw, b: t_online(b)), ('upgrade', lambda pw, b: t_upgrade(b)),
-         ('alerts', lambda pw, b: t_alerts(b)), ('relay', lambda pw, b: t_relay(b)), ('reopen', lambda pw, b: t_reopen(pw)), ('offline', lambda pw, b: t_offline(b)),
+         ('alerts', lambda pw, b: t_alerts(b)), ('relay', lambda pw, b: t_relay(b)), ('seat', lambda pw, b: t_seat(b)), ('reopen', lambda pw, b: t_reopen(pw)), ('offline', lambda pw, b: t_offline(b)),
          ('sound', lambda pw, b: t_sound(pw) or t_sound(pw, 'GGWAVE_PROTOCOL_AUDIBLE_FAST'))]
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel='chrome', headless=True)
