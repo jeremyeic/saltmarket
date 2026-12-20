@@ -37,4 +37,4 @@ Everything lives in one file, `src/saltmarket.src.html`, split into marked secti
 (`/*@@ENGINE-BEGIN@@*/` ... `/*@@UI-END@@*/`). `python3 build.py` (needs Pillow) writes the site files next to it.
 Tests: `python3 tests/run_engine.py` (rules engine, macOS jsc) and `tests/e2e.py` (Playwright, two simulated phones).
 
-Build: 20261220-1439-45906b80
+Build: 20261220-1533-6a59059f
