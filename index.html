@@ -11,7 +11,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Saltmarket">
-<meta name="build" content="20261213-2337-7b99fd89">
+<meta name="build" content="20261220-1439-45906b80">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -668,8 +668,23 @@ const SND = (() => {
   let ctx = null, gg = null, inst = null, stream = null, src = null, proc = null, feed = null;
   let started = false, listening = false, sending = false, queue = [], lastHeard = '', lastSent = '', level = 0, err = '';
   let onText = () => {}, onStatus = () => {}, onLevel = () => {};
+  // Taking turns on the air. A phone can't hear while it chirps, and needs about a second to reopen its microphone
+  // afterwards, so every chirp waits until the air has been quiet for GAP ms: nothing heard, and no high-pitched energy
+  // on the microphone (someone else's chirp in progress). Polite chirps (automatic lobby messages) then wait a random
+  // whole number of SLOTs (up to jitter ms) and check again, so phones that were all waiting don't start together. A
+  // slot is longer than the time from deciding to chirp until the sound starts (PREROLL + LEAD + the player's start-up),
+  // so a phone in a later slot always hears an earlier one; only two phones in the same slot collide. Slots count from
+  // the moment the air went quiet, the same moment on every phone, so phones that got ready at different times still
+  // share one grid. Seated phones at a table can take fixed slots in seat order instead (o.slot, o.frame) and never
+  // collide. A longer gap lets the host's reply (short gap) go before new requests. Waiting stops after POLITE_MAX for polite chirps and BUSY_MAX for others (moves
+  // someone just tapped) without a chirp heard, in case the room's noise looks like a chirp, and after HARD_MAX in all,
+  // so a phone that hears chirps all the time (a stuck phone, another table nearby) still gets its turn.
+  const GAP = 1200, POLITE_MAX = 15000, BUSY_MAX = 4000, HARD_MAX = 30000, PREROLL = 700, LEAD = 0.25, SLOT = 1400;
+  let lastHeardAt = 0, lastBusyAt = 0, lastSentAt = 0, floor = Infinity;
+  // Tests replace the speaker and microphone with a simulated room (window.__AIR, see the e2e tests).
+  const AIR = typeof window !== 'undefined' && window.__AIR || null;
   const emit = () => onStatus();
-  const available = () => typeof ggwave_factory === 'function';
+  const available = () => !!AIR || typeof ggwave_factory === 'function';
   // <audio> plays through the loudspeaker even with the iPhone silent switch on
   const player = new Audio(); player.playsInline = true; player.preload = 'auto';
   let unlocked = false;
@@ -688,7 +703,8 @@ const SND = (() => {
     try { const u = URL.createObjectURL(wavBlob(new Float32Array(2400))); player.src = u; player.volume = 1; await player.play(); unlocked = true; }
     catch (e) { err = 'Speaker unlock: ' + (e.message || e); }
   }
-  async function play(f){
+  async function play(f0){
+    const f = new Float32Array(f0.length + Math.round(LEAD * RATE)); f.set(f0, f.length - f0.length);
     const secs = f.length / RATE;
     try {
       const u = URL.createObjectURL(wavBlob(f)); player.src = u; player.currentTime = 0;
@@ -715,7 +731,19 @@ const SND = (() => {
   const session = t => { try { if (navigator.audioSession) navigator.audioSession.type = t; } catch (_) {} };
   function decodeChunk(c){
     const r = gg.decode(inst, new Int8Array(new Float32Array(c).buffer));
-    if (r && r.length) { const t = new TextDecoder('utf-8').decode(r); lastHeard = t.replace(/\n/g, ' | '); emit(); t.split('\n').forEach(x => { x = x.trim(); if (x) onText(x, 'sound'); }); }
+    if (r && r.length) heard(new TextDecoder('utf-8').decode(r));
+  }
+  function heard(t){ lastHeardAt = Date.now(); lastHeard = t.replace(/\n/g, ' | '); emit(); t.split('\n').forEach(x => { x = x.trim(); if (x) onText(x, 'sound'); }); }
+  // High-pitched energy (second difference: strong above ~10 kHz, weak for voices) ten times the room's usual level
+  // means a chirp is on the air. The floor follows the quietest recent level and rises about 60% a second. Blocks of
+  // digital silence and the first blocks after the microphone opens (a click) are ignored.
+  let skip = 0;
+  function sense(d){
+    if (skip > 0){ skip--; return; }
+    let h = 0; for (let i = 2; i < d.length; i++){ const x = d[i] - 2 * d[i - 1] + d[i - 2]; h += x * x; } h /= d.length;
+    if (h < 1e-12) return;
+    floor = Math.min(floor * 1.01, h);
+    if (h > floor * 10) lastBusyAt = Date.now();
   }
   function feeder(inRate){                      // decode at 48 kHz, resampling other mic rates
     if (inRate === RATE) return decodeChunk;
@@ -726,25 +754,30 @@ const SND = (() => {
       pos -= L; prev = d[L - 1]; };
   }
   async function openMic(){
+    if (AIR){ AIR.mic(true); listening = true; emit(); return; }
     feed = feeder(ctx.sampleRate);
     stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false}});
     src = ctx.createMediaStreamSource(stream);
     proc = ctx.createScriptProcessor(1024, 1, 1);
     proc.onaudioprocess = e => { const d = e.inputBuffer.getChannelData(0); let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i] * d[i];
-      level = Math.sqrt(s / (d.length / 4)); onLevel(level); feed(d); };
+      level = Math.sqrt(s / (d.length / 4)); onLevel(level); sense(d); feed(d); };
     src.connect(proc); proc.connect(ctx.destination);
-    listening = true; emit();
+    skip = 4; listening = true; emit();
   }
   function closeMic(){
+    if (AIR) AIR.mic(false);
     try { if (proc) { proc.onaudioprocess = null; proc.disconnect(); } if (src) src.disconnect(); if (stream) stream.getTracks().forEach(t => t.stop()); } catch (_) {}
     proc = src = stream = null; listening = false; level = 0; onLevel(0); emit();
   }
   async function start(){                       // must be called from a tap
     if (started) return true;
     try {
+      if (AIR){ AIR.attach({hear:heard, busy:() => { lastBusyAt = Date.now(); }}); await openMic(); started = true; err = ''; emit(); pump(); return true; }
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('No microphone access here. Open the game in Safari or Chrome over https.');
       await unlock(); await engine();
-      session('auto');                          // never 'play-and-record': it routes to the earpiece
+      // iPhone: listening needs 'play-and-record', which sends any sound to the quiet earpiece. Saying so explicitly
+      // and switching to 'playback' before each chirp is what brings the loudspeaker back (WebKit bugs 218012, 295889).
+      session('play-and-record');
       await ctx.resume(); await openMic();
       started = true; err = ''; emit(); pump(); return true;
     } catch (e) {
@@ -752,23 +785,52 @@ const SND = (() => {
       emit(); return false;
     }
   }
-  function stop(){ closeMic(); started = false; queue = []; try { if (ctx) ctx.suspend(); } catch (_) {} emit(); }
-  function send(text){ queue.push(text); pump(); }
+  function stop(){ closeMic(); started = false; queue = []; session('auto'); try { if (ctx) ctx.suspend(); } catch (_) {} emit(); }
+  // o.polite: wait longer (POLITE_MAX) while the air is busy; o.gap: how long the air must have been quiet (ms);
+  // o.jitter: then take one of the next jitter/SLOT + 1 slots at random; o.slot, o.frame: or always slot o.slot of every
+  // o.frame slots (a seat's place at the table; a function is asked again each time the air goes quiet); o.still():
+  // checked when its turn comes, false drops the chirp (a seat request that the start of the game made pointless).
+  function send(text, o){ o = o || {}; queue.push({text, polite:!!o.polite, jitter:o.jitter || 0, gap:o.gap || GAP,
+    slot:o.slot == null ? null : o.slot, frame:o.frame || 1, still:o.still || null}); pump(); }
+  async function waitTurn(it){
+    const t0 = Date.now(), cap = it.polite ? POLITE_MAX : BUSY_MAX;
+    // the air's last sign of life: a chirp heard, high-pitched energy, or the end of my own chirp
+    const last = () => Math.max(lastHeardAt, lastBusyAt, lastSentAt);
+    // the limit counts from the last chirp heard: real traffic keeps us waiting, a noise that never decodes doesn't
+    const over = () => !started || Date.now() - Math.max(t0, lastHeardAt) > cap || Date.now() - t0 > HARD_MAX;
+    for (;;){
+      while (Date.now() - last() < it.gap && !over()) await sleep(Math.min(300, it.gap - (Date.now() - last()) + 30));
+      if (over() || (!it.jitter && it.slot === null)) return;
+      const ref = last(), base = ref + it.gap, next = Math.max(0, Math.ceil((Date.now() - base) / SLOT)), n = it.frame;
+      const s = typeof it.slot === 'function' ? it.slot() : it.slot;
+      const k = s !== null ? next + ((s - next) % n + n) % n : next + Math.floor(Math.random() * (Math.round(it.jitter / SLOT) + 1));
+      const at = base + k * SLOT;
+      while (Date.now() < at && last() === ref && !over()) await sleep(Math.min(100, at - Date.now()));
+      if (over() || last() === ref) return;     // nothing on the air until my slot: my turn
+    }
+  }
   async function pump(){
     if (sending || !started || !queue.length) return;
     sending = true; emit();
     while (queue.length && started) {
-      const text = queue.shift();
+      const it = queue[0];
+      await waitTurn(it);
+      if (!started || queue[0] !== it) continue;
+      queue.shift(); const text = it.text;
+      if (it.still && !it.still()) continue;
       try {
-        closeMic(); try { await ctx.suspend(); } catch (_) {}
-        session('playback'); await sleep(400);
-        const w = gg.encode(inst, text, gg.ProtocolId[opt.proto] ?? gg.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_FAST, opt.vol);
-        await play(new Float32Array(w.buffer.slice(w.byteOffset, w.byteOffset + w.byteLength)));
-        lastSent = text.replace(/\n/g, ' | ');
+        closeMic(); try { if (ctx) await ctx.suspend(); } catch (_) {}
+        session('playback'); await sleep(PREROLL);  // let the phone move its output back to the loudspeaker
+        if (AIR) await AIR.tx(text);
+        else {
+          const w = gg.encode(inst, text, gg.ProtocolId[opt.proto] ?? gg.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_FAST, opt.vol);
+          await play(new Float32Array(w.buffer.slice(w.byteOffset, w.byteOffset + w.byteLength)));
+        }
+        lastSent = text.replace(/\n/g, ' | '); lastSentAt = Date.now();
         try { (window.__sndLog = window.__sndLog || []).push(text); } catch (_) {}
       } catch (e) { err = 'Send failed: ' + (e.message || e); }
-      session('auto'); await sleep(150);
-      try { await ctx.resume(); if (started) await openMic(); }
+      session('play-and-record'); await sleep(150);
+      try { if (ctx) await ctx.resume(); if (started) await openMic(); }
       catch (e) { err = 'Mic did not restart. Turn sound off and on.'; started = false; }
       emit();
     }
@@ -780,9 +842,10 @@ const SND = (() => {
       ' · session ' + (navigator.audioSession ? navigator.audioSession.type : 'n/a') + ' · decoder ' + (inst !== null ? 'ready' : available() ? 'not started' : 'missing') +
       (extra || '') + ' · heard: ' + (lastHeard || '—') + (lastSent ? ' · sent: ' + lastSent : '') + (err ? ' · ' + err : '');
   }
-  return { PROTOS, available, start, stop, send, test, diag, unlock,
+  return { PROTOS, available, start, stop, send, test, diag, unlock, turns: true,
     get opt(){ return opt; }, setOpt(k, v){ opt[k] = v; saveOpt(); emit(); },
     get started(){ return started; }, get sending(){ return sending; }, get queued(){ return queue.length; }, get err(){ return err; },
+    get lastSentAt(){ return lastSentAt; },
     set onText(f){ onText = f; }, set onStatus(f){ onStatus = f; }, set onLevel(f){ onLevel = f; } };
 })();
 /*@@NET-END@@*/
