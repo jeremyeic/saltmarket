@@ -866,11 +866,12 @@ const NEAR = (() => {
   const H = W.webkit && W.webkit.messageHandlers;
   const bridge = H && H.nearby, app = H && H.app;
   const on = !!bridge;
-  const KEY = 'near.gids';
-  let gids = new Set();
-  try { gids = new Set(JSON.parse(localStorage.getItem(KEY) || '[]')); } catch (_) {}
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...gids])); } catch (_) {} };
-  const post = o => { try { bridge.postMessage(o); } catch (_) {} };
+  // The nearby games on this device, and those it hosts (the host's device keeps each game's message order).
+  const KEY = 'near.gids', HKEY = 'near.hosts';
+  let gids = new Set(), hosts = new Set();
+  try { gids = new Set(JSON.parse(localStorage.getItem(KEY) || '[]')); hosts = new Set(JSON.parse(localStorage.getItem(HKEY) || '[]')); } catch (_) {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...gids])); localStorage.setItem(HKEY, JSON.stringify([...hosts])); } catch (_) {} };
+  const post = o => { try { if (o.gid && hosts.has(o.gid)) o.host = true; bridge.postMessage(o); } catch (_) {} };
   let cur = null, status = 'off', peers = 0, here = {}, waits = {}, req = 0, rooms = [], onRooms = null;
   const last = {}, own = {};   // per game: the newest message id this page has had, and the ids of its own sends
   let onText = () => {}, onStatus = () => {}, me = () => '', describe = () => '';
@@ -944,7 +945,9 @@ const NEAR = (() => {
   return {
     on,
     has: gid => on && gids.has(gid),
-    mark(gid){ gids.add(gid); save(); },
+    // Call before NET.connect / publish for a game played nearby: mark(gid, true) when this device hosts it
+    // (it made the game: Host nearby, a rematch, one device to two), mark(gid) when it joins.
+    mark(gid, host){ gids.add(gid); if (host) hosts.add(gid); save(); },
     // f(list) gets [{gid, label}]: the games of this kind other devices nearby have open now. NEAR.browse(null) stops.
     browse(f){ onRooms = f; post({op: 'browse', on: !!f}); },
     get rooms(){ return rooms; },
@@ -1480,10 +1483,10 @@ function listenSheet(){
    <div class="actions"><button class="btn alt" data-act="joinsndcancel">Cancel</button></div>`;
 }
 function upgradeSheet(){
-  const snd=SND.available(), seatSel=ui.upSeat||'A', via=ui.upVia||'internet';
+  const snd=SND.available(), seatSel=ui.upSeat||'A', via=ui.upVia||(NEAR.on?'nearby':'internet');
   return `<h2>Play on two phones</h2><p class="sub">This phone becomes the host. The other phone joins and catches up on every move so far.</p>
    <h3>Who is holding this phone?</h3><div class="seg"><button data-act="upseat" data-s="A" class="${seatSel==='A'?'on':''}">${nm('A')}</button><button data-act="upseat" data-s="B" class="${seatSel==='B'?'on':''}">${nm('B')}</button></div>
-   <h3>Connect by</h3><div class="seg" style="grid-template-columns:repeat(${snd?3:1},1fr)"><button data-act="upvia" data-v="internet" class="${via==='internet'?'on':''}">Internet</button>${snd?`<button data-act="upvia" data-v="sound" class="${via==='sound'?'on':''}">Sound</button><button data-act="upvia" data-v="both" class="${via==='both'?'on':''}">Both</button>`:''}</div>
+   <h3>Connect by</h3><div class="seg" style="grid-template-columns:repeat(${(snd?3:1)+(NEAR.on?1:0)},1fr)">${NEAR.on?`<button data-act="upvia" data-v="nearby" class="${via==='nearby'?'on':''}">Nearby</button>`:''}<button data-act="upvia" data-v="internet" class="${via==='internet'?'on':''}">Internet</button>${snd?`<button data-act="upvia" data-v="sound" class="${via==='sound'?'on':''}">Sound</button><button data-act="upvia" data-v="both" class="${via==='both'?'on':''}">Both</button>`:''}</div>
    <div class="actions"><button class="btn main" data-act="upgo">Start hosting</button></div>`;
 }
 function rulesHTML(){
@@ -1884,9 +1887,9 @@ function closeSheet(){ ui.sheet=null; renderLayer(); }
 function saveName(){ const el=$('#myname'); if(el){ myName=P.cleanName(el.value); LS.set('name',myName); } const e2=$('#name2'); if(e2) LS.set('name2',P.cleanName(e2.value)||'Player 2'); }
 function hostGame(via){
   saveName();
-  const hs=ui.hseat, g=makeGame({role:'host',hostSeat:hs,mySeat:hs,net:{internet:via!=='sound',sound:via==='sound'}});
+  const hs=ui.hseat, g=makeGame({role:'host',hostSeat:hs,mySeat:hs,net:{internet:via!=='sound',sound:via!=='internet'&&via!=='nearby'}});
   g.names[hs]=myName||'Host'; g.names[opp(hs)]='Guest';
-  if(via==='nearby') NEAR.mark(g.gid);
+  if(via==='nearby') NEAR.mark(g.gid, true);
   games[g.gid]=g; openGame(g.gid,{fresh:true});
   const n=[P.msgN(g),alertLine(g)].filter(Boolean); if(g.net.internet) NET.publish(g.gid,n); if(g.net.sound && SND.started) chirp(n);
   if(prefs.coach && !prefs.seen.primer){ prefs.seen.primer=1; savePrefs(); openSheet({k:'primer',n:0}); }
@@ -1958,7 +1961,7 @@ document.addEventListener('click', ev=>{
     case 'hostnear': hostGame('nearby'); break;
     case 'joinnear': saveName(); ui.joinBox=false; ui.nearBox=true; NEAR.browse(()=>{ const el=$('#nearlist'); if(el) el.innerHTML=nearListHTML(); }); render(); break;
     case 'nearjoin': { saveName(); const code=d.g; if(!/^[0-9a-z]{5}$/.test(code||'')) break;
-      NEAR.mark(code);
+      NEAR.mark(code);   // joining: the device that made the game hosts it
       if(!games[code]) games[code]=makeGame({gid:code,role:'join',net:{internet:true,sound:false}}); else games[code].net.internet=true;
       openGame(code); break; }
     case 'apphome': NEAR.home(); break;
@@ -2000,12 +2003,13 @@ document.addEventListener('click', ev=>{
     case 'upgrade': ui.upSeat=ui.upSeat||'A'; openSheet({k:'upgrade'}); break;
     case 'upseat': ui.upSeat=d.s; renderLayer(); break;
     case 'upvia': ui.upVia=d.v; renderLayer(); break;
-    case 'upgo': { const via=ui.upVia||'internet', s=ui.upSeat||'A';
-      const go=()=>{ G.role='host'; G.hostSeat=G.mySeat=s; G.net={internet:via!=='sound',sound:via!=='internet'}; G.joined=false; G.oneSeat=null;
+    case 'upgo': { const via=ui.upVia||(NEAR.on?'nearby':'internet'), s=ui.upSeat||'A';
+      const go=()=>{ G.role='host'; G.hostSeat=G.mySeat=s; G.net={internet:via!=='sound',sound:via==='sound'||via==='both'}; G.joined=false; G.oneSeat=null;
+        if(via==='nearby') NEAR.mark(G.gid, true);
         if(G.net.internet) NET.connect(G.gid); sendAll(fullSync()); saveStore(); ui.sheet=null; ui.gate=null; render();
-        toastNow('Hosting', `Code <span class="code">${G.gid}</span>. The other phone joins ${via==='sound'?'by sound':'with this code'} and catches up on every move.`); };
-      if(via!=='internet') soundStartOrWarn().then(ok=>{ if(ok) go(); }); else go(); break; }
-    case 'invjoin': { const m=ui.invite; ui.invite=null; const net={internet:m.via==='internet'||(G&&G.net.internet),sound:m.via==='sound'||(G&&G.net.sound)};
+        toastNow('Hosting', `Code <span class="code">${G.gid}</span>. ${via==='nearby'?'On the other device, open Saltmarket and tap <b>Join nearby</b>. It catches up on every move.':`The other phone joins ${via==='sound'?'by sound':'with this code'} and catches up on every move.`}`); };
+      if(via==='sound'||via==='both') soundStartOrWarn().then(ok=>{ if(ok) go(); }); else go(); break; }
+    case 'invjoin': { const m=ui.invite; ui.invite=null; if(G && NEAR.has(G.gid)) NEAR.mark(m.gid); const net={internet:m.via==='internet'||(G&&G.net.internet),sound:m.via==='sound'||(G&&G.net.sound)};
       if(!games[m.gid]){ const g=games[m.gid]=makeGame({gid:m.gid,role:'join',net}); applyN(g,m); }
       openGame(m.gid); break; }
     case 'invno': ui.invite=null; renderLayer(); break;
@@ -2026,6 +2030,7 @@ function rematch(swap){
   const seat=net?(swap?opp(old.mySeat):old.mySeat):null;
   const g=makeGame({role:net?'host':'local',hostSeat:seat,mySeat:seat,names,net:Object.assign({},old.net),joined:false});
   games[g.gid]=g;
+  if(NEAR.has(old.gid)) NEAR.mark(g.gid, true);
   const n=net?P.msgN(g):null;
   if(net && old.net.internet) NET.publish(old.gid,[n]);       // the other phone is still listening on the old game
   ui.overSeen=null; openGame(g.gid,{fresh:true});
