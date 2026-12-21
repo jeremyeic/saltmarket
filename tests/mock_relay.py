@@ -9,8 +9,9 @@ Speaks what the real relay speaks:
     GET  /<topic>/ws?since=all|N  WebSocket: stored messages after N, then live ones, as {"id","time","message"} frames;
                                   'h'/'g' + seat from a phone are passed to the other sockets as {"p","s"}; 'ping' -> 'pong'
     GET  /<topic>/json?since=..   stored messages as JSON lines
-and, so one mock covers the turn alerts too (they still go to ntfy.sh, which the tests point here):
-    POST /                        an ntfy JSON publish ({topic, title, message, click, ...}) -> recorded in RELAY.alerts
+and, so one mock covers the turn alerts too:
+    POST /alert                   a turn alert sent through the relay ({topic, title, message, click, ...}) -> RELAY.alerts
+    POST /                        an ntfy JSON publish (games that still post alerts to ntfy.sh, pointed here) -> RELAY.alerts
     POST /__clear                 forget every stored message (like a long-idle game being wiped)
 A leading /ntfy/ in the path is ignored, for harnesses that mount the mock under that prefix.
 
@@ -100,7 +101,7 @@ class RelayHandler(BaseHTTPRequestHandler):
         parts, _ = self.path_parts()
         RELAY.posts += 1
         if parts == ['__clear']: RELAY.clear(); return self.reply(200)
-        if not parts:
+        if not parts or parts == ['alert']:
             try: RELAY.alerts.append(json.loads(body))
             except ValueError: return self.reply(400, 'bad json', 'text/plain')
             return self.reply(200)
