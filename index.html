@@ -11,7 +11,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Saltmarket">
-<meta name="build" content="20261220-1639-b5b8cbe3">
+<meta name="build" content="20261221-1158-baaeac32">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -541,8 +541,8 @@ return {encode,decode,step,replay,fresh,check,shortHash,stateHash,newGid,cleanNa
 // ===== TRANSPORTS: internet relay (the game relay, a small Cloudflare Worker) and sound (ggwave) =====
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // Moves go to the game relay (Games/relay/worker.js): POST to send, a WebSocket to receive, the same message shape as
-// ntfy. It keeps a game's messages for 30 days after its last one and has no daily limit. Turn alerts still go through
-// ntfy.sh (the ALERT block below); turnAlert skips one when NET.here(seat) says that player is looking at the game.
+// ntfy. It keeps a game's messages for 30 days after its last one and has no daily limit. Turn alerts go to ntfy.sh
+// through the relay's /alert (the ALERT block below); turnAlert skips one when NET.here(seat) says that player is looking at the game.
 const NET = (() => {
   const BASE = (typeof self !== 'undefined' && self.__RELAY) || 'https://game-relay.jeremyeichhorn.workers.dev';
   const WSBASE = BASE.replace(/^http/, 'ws');
@@ -642,10 +642,11 @@ const ALERT = (() => {
   const BASE = 'https://ntfy.sh';
   const topic = id => 'saltmarket-turn-' + id;
   async function push(id, title, message, click){
-    // JSON to the root URL as text/plain: a "simple" request, so no CORS preflight.
+    // JSON as text/plain (a "simple" request, no CORS preflight) to the game relay, which passes it on to ntfy.sh:
+    // ntfy.sh refuses posts sent straight from a web page (403). BASE stays ntfy.sh for the subscribe links.
     const body = JSON.stringify({topic: topic(id), title, message, click, tags: ['zap'], priority: 4});
     for (let k = 0; k < 3; k++) {
-      try { const r = await fetch(BASE + '/', {method: 'POST', body}); if (r.ok) return true; } catch (_) {}
+      try { const r = await fetch(NET.BASE + '/alert', {method: 'POST', body}); if (r.ok) return true; if (r.status === 400 || r.status === 403 || r.status === 413) return false; } catch (_) {}
       await new Promise(r => setTimeout(r, 4000));
     }
     return false;
