@@ -11,6 +11,8 @@ Speaks what the real relay speaks:
     GET  /<topic>/json?since=..   stored messages as JSON lines
 and, so one mock covers the turn alerts too:
     POST /alert                   a turn alert sent through the relay ({topic, title, message, click, ...}) -> RELAY.alerts
+    POST /push                    the Pocket Table app registering a device for an alert topic -> RELAY.devices {topic: {token: env}};
+                                  alerts to a topic with a device answer {"ok": true, "via": "push"}
     POST /                        an ntfy JSON publish (games that still post alerts to ntfy.sh, pointed here) -> RELAY.alerts
     POST /__clear                 forget every stored message (like a long-idle game being wiped)
 A leading /ntfy/ in the path is ignored, for harnesses that mount the mock under that prefix.
@@ -48,6 +50,7 @@ class Relay:
     def __init__(self):
         self.cv = threading.Condition(); self.lock = self.cv
         self.msgs, self.alerts, self.posts, self.seq, self.presence, self.conns = {}, [], 0, 0, [], []
+        self.devices = {}
 
     def add(self, topic, message):
         with self.cv:
@@ -104,7 +107,12 @@ class RelayHandler(BaseHTTPRequestHandler):
         if not parts or parts == ['alert']:
             try: RELAY.alerts.append(json.loads(body))
             except ValueError: return self.reply(400, 'bad json', 'text/plain')
-            return self.reply(200)
+            return self.reply(200, json.dumps({'ok': True, 'via': 'push'}) if RELAY.devices.get(RELAY.alerts[-1].get('topic')) else '{}')
+        if parts == ['push']:
+            o = json.loads(body); d = RELAY.devices.setdefault(o['topic'], {})
+            if o.get('off'): d.pop(o['token'], None)
+            else: d[o['token']] = o.get('env')
+            return self.reply(200, '{"ok": true}')
         if len(parts) != 1: return self.reply(404, 'no such game', 'text/plain')
         if not body.strip(): return self.reply(400, 'empty message', 'text/plain')
         m = RELAY.add(parts[0], body)
