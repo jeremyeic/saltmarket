@@ -19,7 +19,8 @@ A leading /ntfy/ in the path is ignored, for harnesses that mount the mock under
 
 Test hooks: RELAY.alerts (list of alert dicts), RELAY.posts (count of POSTs), RELAY.msgs ({topic: [msg, ...]}),
 RELAY.add(topic, text) (inject a message as if a phone posted it), RELAY.clear(), RELAY.presence ([(topic, frame), ...]),
-RELAY.sockets(topic) (open sockets on a topic), RELAY.drop(topic) (cut every socket on a topic, as a network blip would).
+RELAY.sockets(topic) (open sockets on a topic), RELAY.drop(topic) (cut every socket on a topic, as a network blip would),
+RELAY.go_down() / RELAY.come_up() (no internet for anyone: every request and socket fails), RELAY.lag (seconds a post takes).
 """
 import base64, hashlib, json, struct, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -50,7 +51,7 @@ class Relay:
     def __init__(self):
         self.cv = threading.Condition(); self.lock = self.cv
         self.msgs, self.alerts, self.posts, self.seq, self.presence, self.conns = {}, [], 0, 0, [], []
-        self.devices = {}
+        self.devices = {}; self.down = False; self.lag = 0
 
     def add(self, topic, message):
         with self.cv:
@@ -70,6 +71,9 @@ class Relay:
 
     def drop(self, topic=None):
         for c in self.sockets(topic): c.kill()
+
+    def go_down(self): self.down = True; self.drop()
+    def come_up(self): self.down = False
 
     def others(self, conn, frame):
         for c in self.sockets(conn.topic):
@@ -102,6 +106,8 @@ class RelayHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get('Content-Length') or 0); body = self.rfile.read(n).decode('utf-8', 'replace')
         parts, _ = self.path_parts()
+        if RELAY.down: self.close_connection = True; return
+        if RELAY.lag: time.sleep(RELAY.lag)
         RELAY.posts += 1
         if parts == ['__clear']: RELAY.clear(); return self.reply(200)
         if not parts or parts == ['alert']:
@@ -119,6 +125,7 @@ class RelayHandler(BaseHTTPRequestHandler):
         self.reply(200, json.dumps({'id': m['id'], 'time': m['time']}))
 
     def do_GET(self):
+        if RELAY.down: self.close_connection = True; return
         parts, q = self.path_parts()
         since = (q.get('since') or ['all'])[0]; since = int(since) if since.isdigit() else 0
         if len(parts) == 2 and parts[1] == 'json':
