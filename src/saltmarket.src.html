@@ -950,11 +950,12 @@ const NEAR = (() => {
   // device for that topic with the relay, which then sends the other player's alert here as a push. A nearby game's
   // alert goes straight to the other device while it's connected (which shows it unless the game is on its screen),
   // and through the relay when it isn't (NEAR.alert).
+  let noAsk = () => false;             // a game this device should never ask about notifications for (it's only the table)
   let alertTopic = () => '', alertState = {perm: 'ask'}, note = '';
   // ask: this is a good moment for iOS's "Allow notifications?" question (a two-device game opened, or alerts turned on)
   function tellAlerts(ask){
     if (!on || !app) return;
-    try { app.postMessage({op: 'alerts', topic: alertTopic() || '', gid: NET.gid || '', ask: !!ask}); } catch (_) {}
+    try { app.postMessage({op: 'alerts', topic: alertTopic() || '', gid: NET.gid || '', ask: !!ask && !noAsk(NET.gid)}); } catch (_) {}
   }
   function alertsInner(){
     if (!alertTopic()) return '';
@@ -1013,6 +1014,8 @@ const NEAR = (() => {
     // again: the game was switched to a new log, so who hosts is decided afresh.
     mark(gid, host, again){ gids.add(gid); if (host) hosts.add(gid); else if (again) hosts.delete(gid); save(); },
     // The game has gone online: tell the devices nearby, now and when they come by later.
+    // Forget the nearby games this device no longer has (deleted ones), without telling anyone.
+    keep(f){ let n = 0; for (const x of [...gids, ...hosts]) if (!f(x)) { gids.delete(x); hosts.delete(x); n++; } if (n) save(); },
     unmark(gid){ if (on && gids.has(gid)) post({op: 'left', gid}); gids.delete(gid); hosts.delete(gid); save(); },
     // f(list) gets [{gid, label}]: the games of this kind other devices nearby have open now. NEAR.browse(null) stops.
     browse(f){ onRooms = f; post({op: 'browse', on: !!f}); },
@@ -1021,7 +1024,7 @@ const NEAR = (() => {
     here: seat => !!here[seat],     // is that seat's player looking at the open nearby game, as last heard (tests)
     get status(){ return status; },
     get hosting(){ return hosting; },                  // does this device keep the open game's order?
-    set verOf(f){ verOf = f; }, set onRelog(f){ onRelog = f; }, set onVer(f){ onVer = f; }, set onLeft(f){ onLeft = f; },
+    set verOf(f){ verOf = f; }, set onRelog(f){ onRelog = f; }, set onVer(f){ onVer = f; }, set onLeft(f){ onLeft = f; }, set noAsk(f){ noAsk = f; },
     onlineHistory: gid => onlineHistory(gid),
     awake(on){ try { app.postMessage({op: 'awake', on: !!on}); } catch (_) {} },
     // describe(gid) -> the label other devices see in their Join nearby list, e.g. "Ana vs Guest"
@@ -1115,8 +1118,10 @@ const SYNC = (() => {
     return !(v === V0 && k === 'M' && !(ctx.base && ctx.base.gid === g.gid));
   }
 
-  // A move line. Null when nothing changes; otherwise {rewrite, newMoves, lost}: g.moves has changed, and the game
-  // brings its state up to date (rewrite: moves were replaced, so from the start). lost: moves made here that went.
+  // A move line. Null when nothing changes; otherwise {rewrite, newMoves, lost, mine}: g.moves has changed, and the game
+  // brings its state up to date (rewrite: moves were replaced, so from the start). lost: moves that weren't in the log
+  // and gave way; mine: one of them was made on this device (g.mineAt, if the game keeps it), so say so there; crossed: a
+  // take-back gave way. (Neither while the log is being read again after opening a game.)
   function move(g, m, via){
     const e = {code: m.code, chk: m.chk, base: ctx.base && ctx.base.gid === g.gid && ctx.base.i === m.i ? ctx.base.h : null}; ctx.base = null;
     g.exp = g.exp || {};
@@ -1125,7 +1130,7 @@ const SYNC = (() => {
     if (m.i === r.ok - 1 && o.undo(g.moves[m.i]) && !o.undo(m.code) && fits(g, m.i, e)){
       // a take-back that crossed with the next player's move: the move stands
       const lost = g.moves.slice(m.i); g.moves.length = m.i; g.moves.push(m.code); g.exp[m.i] = m.chk; r.st = null;
-      drain(g, r); return {rewrite: true, newMoves: true, lost, crossed: true};
+      const mine = g.mineAt >= m.i && !o.busy(g); drain(g, r); return {rewrite: true, newMoves: true, lost, crossed: !o.busy(g), mine};
     }
     if (m.i < r.ok) return null;                                             // that place is taken
     const list = r.buf[m.i] = r.buf[m.i] || [];
@@ -1143,7 +1148,7 @@ const SYNC = (() => {
       r.ok = k + 1;
       if (g.moves[k] === hit.code) continue;                                 // as we had it
       res = res || {rewrite: false, newMoves: true, lost: []};
-      if (k < g.moves.length){ res.rewrite = true; res.lost.push(...g.moves.slice(k)); g.moves.length = k; r.st = null; for (const j of Object.keys(g.exp)) if (+j >= k) delete g.exp[j]; }
+      if (k < g.moves.length){ res.rewrite = true; if (g.mineAt >= k && !o.busy(g)) res.mine = true; res.lost.push(...g.moves.slice(k)); g.moves.length = k; r.st = null; for (const j of Object.keys(g.exp)) if (+j >= k) delete g.exp[j]; }
       g.moves.push(hit.code); if (hit.chk) g.exp[k] = hit.chk;
     }
     r.stuck = Object.keys(r.buf).length ? r.stuck || now() : 0;
@@ -1225,6 +1230,7 @@ const SYNC = (() => {
     }, 0);
   }
   NEAR.verOf = gid => { const g = o && o.games()[gid]; return g ? ver(g) : V0; };
+  NEAR.noAsk = gid => { const g = o && o.games()[gid]; return !!(g && g.table); };
   NEAR.onRelog = gid => { const g = o && o.games()[gid]; if (g && NEAR.has(gid)) recs.set(gid, fresh()); };
   NEAR.onVer = (gid, v) => { const g = o && o.games()[gid]; if (g && NEAR.has(gid)) heard(g, 'n', v); };     // the log on this device is newer than the page knew
   NEAR.onLeft = (gid, v) => { const g = o && o.games()[gid]; if (g && NEAR.has(gid)) heard(g, 'o', v); };
@@ -1235,6 +1241,7 @@ const SYNC = (() => {
   let downAt = 0, downGid = '', polled = 0, hostedAt = 0, shownState = '';
   const down = () => downAt ? now() - downAt : 0;
   function tick(){
+    if (NEAR.on) NEAR.keep(gid => !!o.games()[gid]);
     const g = cur();
     if (!g || !two(g) || g.moved){ downAt = 0; return; }
     // a switch this device had begun when the app closed
@@ -1320,7 +1327,8 @@ const SYNC = (() => {
     setup(h){ o = h; if (typeof setInterval === 'function') setInterval(() => { tick(); const g = cur(); stayAwake(!!(g && g.table)); }, 1000); },
     line, move, go, rematch, banner, modeRow, tick, ver, mode,
     // the game's setup changed (options learnt from the host's invite): work the states out again
-    reset(g){ rec(g).st = null; },
+    // (and read the moves that couldn't be placed before; the game rebuilds its state after this)
+    reset(g){ const r = rec(g); r.st = null; g.exp = g.exp || {}; drain(g, r); },
     settled: g => rec(g).ok, pending: g => Math.max(0, g.moves.length - rec(g).ok), switching: g => !!g.want,
     // "Resend everything": everyone takes this device's copy of the game
     force(g){ if (two(g)) go(g, mode(g)); }
@@ -2149,7 +2157,7 @@ function onText(text, via, time){
   if(!g){
     if(m.type!=='N') return;
     if(ui.joining && via==='sound'){ g=games[m.gid]=makeGame({gid:m.gid,role:'join',net:{internet:false,sound:true}}); applyN(g,m); ui.joining=null; openGame(m.gid); toastNow('Joined!', `You’re playing ${esc(m.name)}. Moves will chirp between the phones.`); return; }
-    if(G && G.table && !ui.home){ if(S && S.phase==='over' && !quiet()) followTable(m.gid); return; }       // the table goes with the players
+    if(G && G.table && !ui.home){ if(S && S.phase==='over' && (!quiet() || (time && Date.now()/1000-time<30))) followTable(m.gid); return; }       // the table goes with the players
     if(G && isNet() && !ui.home){ ui.invite=Object.assign({},m,{via}); renderLayer(); }
     return;
   }
@@ -2162,7 +2170,7 @@ function onText(text, via, time){
     const r=SYNC.move(g,m,via);
     if(r && r.disagree!==undefined){ g.warn=`The phones disagree about move ${r.disagree+1}. Tap Resend on the other phone.`; changed=true; }
     else if(r){ changed=true; rewrite=r.rewrite; newMoves=r.newMoves; if(r.rewrite) g.mineAt=-1;
-      if(cur && r.lost.length) r.crossed?toastNow('Take-back cancelled','Your take-back crossed with their move, so their move stands.'):toastNow('Already played','That turn had just been played on another device, so that move counts.'); }
+      if(cur && (r.mine || r.crossed)) r.crossed?toastNow('Take-back cancelled','The take-back crossed with the next move, so that move stands.'):toastNow('Already played','That turn had just been played on another device, so that move counts.'); }
   }
   else if(m.type==='X'){ if(g.oneSeat!==m.seat){ g.oneSeat=m.seat; g.hadX=true; changed=true; if(cur && !quiet() && g.mySeat && g.mySeat!==m.seat) toastNow('Watching live', `${esc(g.names[m.seat])} is playing both sides on their phone. You’ll see every move here.`); } }
   else if(m.type==='A'){ if(m.seat!==g.mySeat){ g.alertIds=g.alertIds||{}; if((g.alertIds[m.seat]||null)!==m.id){ g.alertIds[m.seat]=m.id; changed=true; } } }
