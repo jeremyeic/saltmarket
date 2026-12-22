@@ -1267,14 +1267,17 @@ const SYNC = (() => {
   }
 
   // Two players may tap "Rematch" at the same moment and each start a new game. The first invite in the old game's log
-  // counts: a device whose own invite came second joins the other game. take(line) gets that invite.
+  // counts: a device whose own invite came second joins the other game. take(line) gets that invite. (Only invites from
+  // just before our own: an older one was there to be seen, and this player didn't take it.)
   async function rematch(oldGid, gid, take){
     for (const ms of [1200, 3000]){
       await new Promise(r => setTimeout(r, ms));
       const g = o.games()[gid]; if (!g || g !== cur() || g.moves.length) return;
-      const h = await NET.history(oldGid), since = now() / 1000 - 120;
-      const first = (h || []).filter(x => x.time > since).flatMap(x => x.lines).find(l => /^[NL][0-9a-z]{5}/.test(l) && l.slice(1, 6) !== oldGid);
-      if (first && first.slice(1, 6) !== gid && cur() === g && !g.moves.length) return take(first);
+      const inv = [];
+      for (const x of await NET.history(oldGid) || []) for (const l of x.lines) if (/^[NL][0-9a-z]{5}/.test(l) && l.slice(1, 6) !== oldGid) inv.push({l, gid: l.slice(1, 6), t: x.time});
+      const ours = inv.find(x => x.gid === gid); if (!ours) continue;
+      const first = inv.find(x => x.t > ours.t - 20 && (x.gid === gid || !o.games()[x.gid]));
+      if (first.gid !== gid && cur() === g && !g.moves.length) return take(first.l);
     }
   }
 
