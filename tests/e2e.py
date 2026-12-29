@@ -481,8 +481,153 @@ def t_sound(pw, proto='GGWAVE_PROTOCOL_ULTRASOUND_FAST'):
     no_errors('sound host', A); A.ctx.close(); shutil.rmtree(tmp, ignore_errors=True)
     return ok
 
+# ---- Pocket Table's home page: games in progress and deleting them (games-ios docs/LAYOUT.md, sections 3 and 4) ----
+# The app's bridges, stood in for: what the page posts is kept in window.__sent. What a page starts is counted in
+# window.__count, so ?applist=1 and ?appdelete=<code> can be shown to start nothing.
+APP_STUB = """(() => { window.__sent = [];
+  const h = n => ({postMessage: m => { try { window.__sent.push([n, JSON.parse(JSON.stringify(m))]); } catch (_) {} }});
+  window.webkit = {messageHandlers: {app: h('app'), nearby: h('nearby')}};
+  const C = window.__count = {ws: 0, fetch: 0, xhr: 0, raf: 0, interval: 0, audio: 0, play: 0, sw: 0};
+  const WS = window.WebSocket; window.WebSocket = class extends WS { constructor(...a){ super(...a); C.ws++; } };
+  const F = window.fetch; window.fetch = function(...a){ C.fetch++; return F.apply(this, a); };
+  const XO = XMLHttpRequest.prototype.open; XMLHttpRequest.prototype.open = function(...a){ C.xhr++; return XO.apply(this, a); };
+  const RAF = window.requestAnimationFrame; window.requestAnimationFrame = function(f){ C.raf++; return RAF.call(window, f); };
+  const SI = window.setInterval; window.setInterval = function(...a){ C.interval++; return SI.apply(window, a); };
+  const AC = window.AudioContext; if (AC) window.AudioContext = class extends AC { constructor(...a){ super(...a); C.audio++; } };
+  const PL = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function(){ C.play++; return PL.apply(this, arguments); };
+  if (window.ServiceWorkerContainer){ const SR = ServiceWorkerContainer.prototype.register; ServiceWorkerContainer.prototype.register = function(...a){ C.sw++; return SR.apply(this, a); }; }
+})();"""
+STORE = '() => { const o = {}; for (let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); o[k] = localStorage.getItem(k); } return o; }'
+STOPPED = ('applist: the list is told', 'appdelete: the list is told')    # the deliberate stop of those two pages
+# What those pages may start: nothing but the relay client's idle heartbeat timer (NET, set when the script loads; it
+# sends only over an open connection, and none is opened).
+def started(count): return {k: v for k, v in count.items() if v and not (k == 'interval' and v == 1)}
+JSONKEYS = ('saltmarket.games', 'near.gids', 'near.hosts')
+def changed(a, b):
+    "the keys whose values differ (the saved games and nearby marks compared as JSON)"
+    val = lambda o, k: json.loads(o[k]) if k in JSONKEYS and o.get(k) is not None else o.get(k)
+    return sorted(k for k in set(a) | set(b) if val(a, k) != val(b, k))
+
+def t_appdelete(browser):
+    ctx = new_ctx(browser); ctx.add_init_script(APP_STUB); ph = Phone(ctx, 'app')
+    J = ph.ev
+    def sent(op=None): return [m for m in J('() => window.__sent') if op is None or (m[1] or {}).get('op') == op]
+    def tap(act, **data):     # a button the page draws (the nearby list comes from the app, so it's put here by hand)
+        J('([a, d]) => { const b = document.createElement("button"); b.dataset.act = a; Object.assign(b.dataset, d); document.getElementById("app").appendChild(b); b.click(); b.remove(); }', [act, data])
+    def home(): bar(ph); tap('home'); ph.page.wait_for_function('() => window.__SM.ui.home && !window.__SM.G')
+    def saved(): return json.loads(J("() => localStorage.getItem('saltmarket.games')") or '{}')
+    def marks(): return J("() => [JSON.parse(localStorage.getItem('near.gids') || '[]'), JSON.parse(localStorage.getItem('near.hosts') || '[]')]")
+    def delete(gid):          # __deleteSaved, and the lists it posted during the call
+        return J('id => { const n = window.__sent.length, r = window.__deleteSaved(id); return [r, window.__sent.slice(n).filter(m => m[1].op === "ongoing").map(m => m[1])]; }', gid)
+    def listed(m): return [e['id'] for e in m['list']]
+    ph.page.goto(URL); ph.page.fill('#myname', 'Ana')
+    ids = {}
+    for k in ('local', 'kept', 'asked', 'appdel'):
+        ph.click('[data-act=local]'); dismiss_primer(ph); ids[k] = J('() => window.__SM.G.gid'); home()
+    ph.click('[data-act=hostnet]'); dismiss_primer(ph); ids['online'] = J('() => window.__SM.G.gid')
+    ph.page.wait_for_function('() => window.__SM.NET.status === "online"', timeout=10000); home()
+    for k in ('nearhost', 'nearhost2'):
+        ph.click('[data-act=hostnear]'); dismiss_primer(ph); ids[k] = J('() => window.__SM.G.gid'); home()
+    ids['nearjoin'] = 'qz9k2'; tap('nearjoin', g='qz9k2'); joined_at = time.time(); home()
+    ids['nearjoin2'] = 'qz9k3'; tap('nearjoin', g='qz9k3'); home()
+    J('() => { window.__SM.ui.asTable = true; }'); ids['table'] = 'tb7x3'; tap('nearjoin', g='tb7x3'); home()
+    time.sleep(0.4)
+    L = sent('ongoing'); last = L[-1][1] if L else {'list': []}
+    check('app: the list is posted, every time with canDelete', L and all(m[1].get('canDelete') is True for m in L), [m[1].get('canDelete') for m in L])
+    modes = {e['id']: e['mode'] for e in last['list']}
+    check('app: every kind of game is listed', all(ids[k] in modes for k in ids) and modes[ids['local']] == 'One device' and modes[ids['online']] == 'Online'
+          and modes[ids['nearhost']] == modes[ids['nearjoin']] == 'Nearby' and modes[ids['table']] == 'Table', modes)
+    check('app: the nearby games are marked', all(ids[k] in marks()[0] for k in ('nearhost', 'nearhost2', 'nearjoin', 'nearjoin2', 'table')) and ids['nearhost'] in marks()[1], marks())
+    topics = {m[1].get('topic') for m in sent('alerts')}
+    # unknown ids
+    for bad in ('zzzzz', '', 'toString', '__proto__'):
+        r, posts = delete(bad); check('app: __deleteSaved(%r) is false and changes nothing' % bad, r is False and not posts and len(saved()) == len(ids), (r, posts))
+    # a one-device game, from the home screen
+    n1 = len(sent('ongoing')); r, posts = delete(ids['local'])
+    check('app: __deleteSaved deletes a one-device game', r is True and ids['local'] not in saved() and ids['local'] not in J('() => window.__SM.games'), r)
+    check('app: and posts the new list at once, with canDelete', len(posts) == 1 and posts[0].get('canDelete') is True and ids['local'] not in listed(posts[0]) and ids['kept'] in listed(posts[0]), posts)
+    time.sleep(0.5); check('app: only once', len(sent('ongoing')) == n1 + 1, len(sent('ongoing')) - n1)
+    check('app: the home screen no longer shows it', ph.page.locator('[data-act=gopen][data-g="%s"]' % ids['local']).count() == 0 and ph.page.locator('[data-act=gopen][data-g="%s"]' % ids['kept']).count() == 1)
+    # its own question is open on the home screen when the app deletes it
+    ph.click('[data-act=gdel][data-g="%s"]' % ids['asked'])
+    r, posts = delete(ids['asked'])
+    check('app: a "Delete this game?" for that game closes', r is True and not J('() => window.__SM.ui.sheet') and ph.page.locator('[data-act=confirmok]').count() == 0, J('() => window.__SM.ui.sheet'))
+    # the open online game: home first, the relay connection closed
+    J('id => window.__openSaved(id)', ids['online']); dismiss_primer(ph)
+    ph.page.wait_for_function('() => window.__SM.NET.status === "online"', timeout=10000)
+    r, posts = delete(ids['online'])
+    check('app: deleting the open online game goes home', r is True and J('() => window.__SM.ui.home && !window.__SM.G && !window.__SM.S') and ph.page.locator('h1').inner_text().strip() == 'Saltmarket')
+    check('app: and leaves the relay', J('() => window.__SM.NET.status') == 'off' and not J('() => window.__SM.NET.gid'), J('() => window.__SM.NET.status'))
+    check('app: the online game is gone from storage and the list', ids['online'] not in saved() and posts and ids['online'] not in listed(posts[-1]), posts)
+    # the open nearby game this device hosts
+    J('id => window.__openSaved(id)', ids['nearhost']); dismiss_primer(ph); n0 = len(sent())
+    r, posts = delete(ids['nearhost'])
+    after = [m[1] for m in sent()[n0:] if m[0] == 'nearby']
+    check('app: deleting the open nearby game goes home', r is True and J('() => window.__SM.ui.home && !window.__SM.G'))
+    check('app: its nearby log is closed, as the host', any(m.get('op') == 'close' and m.get('gid') == ids['nearhost'] and m.get('host') is True for m in after), after)
+    check('app: and its nearby marks are gone at once', ids['nearhost'] not in marks()[0] and ids['nearhost'] not in marks()[1], marks())
+    # a joined nearby game, open while it is still reading the game from the devices nearby
+    J('id => window.__openSaved(id)', ids['nearjoin']); n_join = len(sent())
+    r, posts = delete(ids['nearjoin'])
+    check('app: a joined nearby game, open, is deleted and the page goes home', r is True and ids['nearjoin'] not in saved() and ids['nearjoin'] not in marks()[0] and J('() => window.__SM.ui.home'), marks())
+    # a joined nearby game and the table, from the home screen
+    for k in ('nearjoin2', 'table'):
+        r, posts = delete(ids[k])
+        check('app: __deleteSaved deletes a %s game' % k, r is True and ids[k] not in saved() and ids[k] not in marks()[0] and posts and ids[k] not in listed(posts[-1]))
+    check('app: the other devices are never told (no "left")', not [m for m in sent() if m[0] == 'nearby' and m[1].get('op') == 'left'])
+    check('app: the alert topic is the device\'s, and stays', len({m[1].get('topic') for m in sent('alerts')}) == len(topics) == 1, topics)
+    # the game's own ✕ still deletes after its question, and the app hears it
+    ph.click('[data-act=local]'); dismiss_primer(ph); own = J('() => window.__SM.G.gid'); home()
+    ph.click('[data-act=gdel][data-g="%s"]' % own); ph.click('[data-act=confirmok]'); time.sleep(0.5)
+    check('app: the ✕ in Your games still deletes', own not in saved() and own not in listed(sent('ongoing')[-1][1]))
+    # the joined game's look-up had been running when it was deleted: once it would have ended, nothing went out for it
+    time.sleep(max(0, joined_at + 16.5 - time.time()))
+    stray = [m for m in sent()[n_join:] if m[0] == 'nearby' and m[1].get('gid') == ids['nearjoin'] and m[1].get('op') not in ('close',)]
+    check('app: nothing is sent for the deleted joined game afterwards', not stray and not any(ids['nearjoin'] in t for t in RELAY.msgs), stray)
+    no_errors('app', ph)
+
+    # ?applist=1 and ?appdelete=<code>: a fresh page, as the app's hidden view loads it
+    errs = []; ph.page.on('pageerror', lambda e: errs.append(str(e))); n_err = len(ph.errors)
+    missing = []; ph.page.on('response', lambda r: r.status == 404 and missing.append(r.url))
+    ph.page.goto(URL + 'icon-192.png'); before = J(STORE)          # a page of the game's origin that runs nothing
+    ph.page.goto(URL + '?applist=1'); time.sleep(1.5); lst = J(STORE); posts = sent(); count = J('() => window.__count')
+    check('applist: writes nothing', lst == before, [k for k in set(lst) | set(before) if lst.get(k) != before.get(k)])
+    check('applist: posts the list once, with canDelete', len(posts) == 1 and posts[0][1].get('op') == 'ongoing' and posts[0][1].get('canDelete') is True, posts)
+    check('applist: starts nothing', not started(count) and not J('() => window.__SM') and not J('() => document.getElementById("app").innerHTML.trim()'), count)
+    for target in (ids['nearhost2'], ids['appdel'], 'zzzzz'):
+        ph.page.goto(URL + '?appdelete=' + target); time.sleep(1.5); now = J(STORE); posts = sent(); count = J('() => window.__count')
+        want = dict(before); g = json.loads(want['saltmarket.games']); g.pop(target, None); want['saltmarket.games'] = json.dumps(g, separators=(',', ':'))
+        for k in ('near.gids', 'near.hosts'): want[k] = json.dumps([x for x in json.loads(before.get(k) or '[]') if x != target], separators=(',', ':'))
+        if target == 'zzzzz': want = before
+        diff = changed(now, want)
+        check('appdelete %s: deletes that game only, writes nothing else' % target, not diff and (target == 'zzzzz' or target in json.loads(before['saltmarket.games'])), diff)
+        check('appdelete %s: posts the new list once, with canDelete' % target, len(posts) == 1 and posts[0][0] == 'app' and posts[0][1].get('op') == 'ongoing'
+              and posts[0][1].get('canDelete') is True and target not in listed(posts[0][1]) and ids['kept'] in listed(posts[0][1]), posts)
+        check('appdelete %s: opens, draws, connects, plays and registers nothing' % target, not started(count) and not J('() => window.__SM') and not J('() => document.getElementById("app").innerHTML.trim()'), count)
+        before = now
+    other = [e for e in errs if not e.startswith(STOPPED)] + [e for e in ph.errors[n_err:] if not any(s in e for s in STOPPED) and '404' not in e]
+    check('applist/appdelete: no other page errors', not other, other)
+    check('applist/appdelete: nothing missing but the picture page\'s favicon', all(u.endswith('/favicon.ico') for u in missing), missing)
+    del ph.errors[n_err:]
+    # back to the normal page: the deleted games stay deleted, the others are there
+    ph.page.goto(URL); ph.page.wait_for_function('() => window.__SM'); time.sleep(0.4); count = J('() => window.__count')
+    check('app: a normal start does start things (the counters work)', count['interval'] > 1 and (count['sw'] > 0 or not J('() => "serviceWorker" in navigator')), count)
+    check('app: after ?appdelete the game is gone from the page too', ids['nearhost2'] not in J('() => window.__SM.games') and ids['appdel'] not in J('() => window.__SM.games') and ids['kept'] in J('() => window.__SM.games'))
+    no_errors('app (after)', ph)
+    ctx.close()
+
+    # the website: no app bridge, so ?appdelete is an ordinary visit and the ✕ works as before
+    W = Phone(new_ctx(browser), 'web'); W.page.goto(URL); W.page.fill('#myname', 'Ana')
+    W.click('[data-act=local]'); dismiss_primer(W); a = W.ev('() => window.__SM.G.gid'); bar(W); W.click('[data-act=menu]'); W.click('[data-act=home]')
+    W.click('[data-act=local]'); dismiss_primer(W); b = W.ev('() => window.__SM.G.gid'); bar(W); W.click('[data-act=menu]'); W.click('[data-act=home]')
+    W.page.goto(URL + '?appdelete=' + a); W.page.wait_for_function('() => window.__SM')
+    check('website: ?appdelete is ignored', a in W.ev('() => window.__SM.games') and W.page.locator('[data-act=gopen][data-g="%s"]' % a).count() == 1)
+    W.click('[data-act=gdel][data-g="%s"]' % b); W.click('[data-act=confirmok]')
+    check('website: the ✕ deletes after its question', b not in W.ev('() => window.__SM.games') and W.page.locator('[data-act=gopen][data-g="%s"]' % b).count() == 0 and W.ev('() => window.__SM.ui.home'))
+    no_errors('website', W); W.ctx.close()
+
 TESTS = [('onephone', lambda pw, b: t_onephone_full(b)), ('online', lambda pw, b: t_online(b)), ('upgrade', lambda pw, b: t_upgrade(b)),
-         ('alerts', lambda pw, b: t_alerts(b)), ('relay', lambda pw, b: t_relay(b)), ('seat', lambda pw, b: t_seat(b)), ('reopen', lambda pw, b: t_reopen(pw)), ('offline', lambda pw, b: t_offline(b)),
+         ('alerts', lambda pw, b: t_alerts(b)), ('relay', lambda pw, b: t_relay(b)), ('seat', lambda pw, b: t_seat(b)), ('reopen', lambda pw, b: t_reopen(pw)), ('offline', lambda pw, b: t_offline(b)), ('appdelete', lambda pw, b: t_appdelete(b)),
          ('sound', lambda pw, b: t_sound(pw) or t_sound(pw, 'GGWAVE_PROTOCOL_AUDIBLE_FAST'))]
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel='chrome', headless=True)
