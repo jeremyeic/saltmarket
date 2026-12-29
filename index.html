@@ -11,7 +11,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Saltmarket">
-<meta name="build" content="20261221-1932-71ff5142">
+<meta name="build" content="20261228-2100-793b3d92">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -43,13 +43,17 @@ body::before{content:"";position:fixed;inset:auto 0 0 0;height:40vh;pointer-even
 html,body,*{touch-action:manipulation}
 button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
 button:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
-.wrap{max-width:600px;margin:0 auto;padding:0 10px 104px;position:relative;z-index:1}
+.wrap{max-width:var(--wrapw);margin:0 auto;padding:0 10px 104px;position:relative;z-index:1}
+/* Pocket Table on an iPhone Duo: the clock and wifi sit in the top right corner, --sbox-r wide and --sbox-h tall
+   (0 everywhere else; games-ios/docs/LAYOUT.md). --cr is how far the right edge of the page's content reaches into it. */
+:root{--wrapw:600px;--cr:max(0px,calc(var(--sbox-r,0px) - max(0px,(100vw - var(--wrapw)) / 2) - 10px))}
 h1,h2,h3,.ff{font-family:Fraunces,Georgia,serif;letter-spacing:.01em}
 .ic{width:1.15em;height:1.15em;vertical-align:-.22em;flex:none}
 .num{font-family:Fraunces,Georgia,serif;font-weight:800}
 .rule{height:1px;background:linear-gradient(90deg,transparent,var(--gold) 30%,var(--sea) 70%,transparent);opacity:.5;margin:0 -10px}
 /* top bar */
 .top{display:flex;align-items:center;gap:8px;padding:10px 0 6px;position:sticky;top:0;z-index:30;background:linear-gradient(var(--bg) calc(100% - 8px),transparent)}
+.top,.head{padding-right:var(--cr)}.head{min-height:max(0px,calc(var(--sbox-h,0px) - 62px))}
 .top h1{font-size:19px;margin:0;flex:1;min-width:0;line-height:1.1;color:var(--gold2);letter-spacing:.06em}
 .top h1 small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:500 13px Figtree;color:var(--dim);letter-spacing:0}
 .iconbtn{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:rgba(255,207,110,.07);box-shadow:inset 0 0 0 1px var(--line);flex:none}
@@ -163,10 +167,11 @@ h1,h2,h3,.ff{font-family:Fraunces,Georgia,serif;letter-spacing:.01em}
 .pill.ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--line)}
 .pill .ic{width:20px;height:20px}
 /* sheets & modals */
-.scrim{position:fixed;inset:0;z-index:60;background:rgba(2,8,14,.66);display:flex;align-items:flex-end;justify-content:center;animation:fade .2s}
+.scrim{position:fixed;inset:0;z-index:60;background:rgba(2,8,14,.66);display:flex;align-items:flex-end;justify-content:center;animation:fade .2s;
+ --scr:max(0px,calc(var(--sbox-r,0px) - max(0px,(100vw - 600px) / 2)));padding-top:min(var(--sbox-h,0px),calc(var(--scr) * 999))}
 .scrim.center{align-items:center;padding:12px}
 @keyframes fade{from{opacity:0}}
-.sheet{width:100%;max-width:600px;max-height:88vh;overflow:auto;background:linear-gradient(180deg,#14324a,#0e2434);color:var(--ink);border-radius:20px 20px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom));animation:up .28s cubic-bezier(.2,.9,.3,1.1);box-shadow:0 -10px 30px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,207,110,.4)}
+.sheet{width:100%;max-width:600px;max-height:min(88vh,calc(100vh - min(var(--sbox-h,0px),calc(var(--scr,0px) * 999))));overflow:auto;background:linear-gradient(180deg,#14324a,#0e2434);color:var(--ink);border-radius:20px 20px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom));animation:up .28s cubic-bezier(.2,.9,.3,1.1);box-shadow:0 -10px 30px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,207,110,.4)}
 .scrim.center .sheet{border-radius:20px;max-width:460px;box-shadow:0 10px 40px rgba(0,0,0,.6),inset 0 0 0 1.5px rgba(255,207,110,.35)}
 @keyframes up{from{transform:translateY(40px);opacity:.4}}
 @keyframes toastin{from{transform:translate(-50%,24px);opacity:.4}}
@@ -255,13 +260,13 @@ input[type=range]{width:100%;accent-color:var(--gold);min-height:36px}
 .spark{position:fixed;width:8px;height:8px;border-radius:50%;background:var(--c,var(--gold));box-shadow:0 0 10px var(--c,var(--gold));animation:spark .9s ease-out forwards}
 @keyframes spark{to{transform:translate(var(--dx),var(--dy)) scale(.2);opacity:0}}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:86px;z-index:70;width:min(560px,calc(100% - 24px));background:#0f2638;color:var(--ink);border-radius:16px;padding:12px 14px;animation:toastin .3s;font-size:15px;box-shadow:inset 0 0 0 1.5px var(--gold),0 10px 30px rgba(0,0,0,.6)}
-.toast.top{bottom:auto;top:calc(10px + env(safe-area-inset-top));z-index:95}
+.toast.top{bottom:auto;top:calc(10px + env(safe-area-inset-top));z-index:95;left:calc(50% - var(--sbox-r,0px) / 2);width:min(560px,calc(100% - 24px - var(--sbox-r,0px)))}
 .toast b{color:var(--gold2);font-family:Fraunces,serif}
 .toast .tx{display:flex;gap:10px;align-items:flex-start}.toast .tx>div{flex:1}.toast button{flex:none}
 .gate{position:fixed;inset:0;z-index:75;background:radial-gradient(circle at 50% 40%,#173a55,var(--bg));display:grid;place-items:center;text-align:center;padding:20px;overflow:auto}
 .gate h2{font-size:30px;color:var(--gold2);margin:10px 0}
 .gate.B h2{color:var(--sea2)}
-.recap{position:fixed;left:50%;transform:translateX(-50%);top:66px;z-index:72;width:min(560px,calc(100% - 20px));background:#0f2638;color:var(--ink);border-radius:18px;padding:12px 14px;box-shadow:0 14px 40px rgba(0,0,0,.65),inset 0 0 0 2px var(--gold);animation:recapIn .45s cubic-bezier(.2,1.2,.4,1);cursor:pointer;text-align:left;max-height:70vh;overflow:auto}
+.recap{position:fixed;left:50%;transform:translateX(-50%);top:max(66px,calc(min(var(--sbox-h,0px),calc(var(--sbox-r,0px) * 999)) + 6px));z-index:72;width:min(560px,calc(100% - 20px));background:#0f2638;color:var(--ink);border-radius:18px;padding:12px 14px;box-shadow:0 14px 40px rgba(0,0,0,.65),inset 0 0 0 2px var(--gold);animation:recapIn .45s cubic-bezier(.2,1.2,.4,1);cursor:pointer;text-align:left;max-height:70vh;overflow:auto}
 .recap.ingate{position:relative;left:auto;top:auto;transform:none;margin:0 auto 18px;cursor:default;width:min(520px,100%)}
 @keyframes recapIn{from{transform:translate(-50%,-30px) scale(.9);opacity:0}}
 .recap.ingate{animation:pop .45s ease-out}
@@ -287,6 +292,13 @@ body.table .tstrips{display:grid;grid-template-columns:minmax(0,1fr);gap:0 12px}
  body.table .actpanel p{font-size:18px}body.table .pstrip .pname{font-size:22px}}
 @media (min-width:980px) and (orientation:landscape){body.table .wrap{max-width:1240px}body.table .tgrid{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:0 18px;align-items:start}body.table .tstrips,body.table .tprices{grid-column:1/3}body.table .tact{padding-top:34px}}
 @media (max-width:360px){.pcol .gn{font-size:9px}.coin{width:30px;height:30px;font-size:14px}}
+/* big screens (an open iPhone Duo, iPads, computers): wider, the quay beside your own hand, the home screen in two columns */
+@media (min-width:760px){:root{--wrapw:720px}}
+@media (min-width:900px){:root{--wrapw:1180px}
+ body:not(.table) .pg{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:0 24px;align-items:start}
+ body:not(.table) .turnbar .in{max-width:920px}
+ .home{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 32px;align-items:start;padding-top:14px}
+ .home .hl{position:sticky;top:14px}.home .hr{padding-right:var(--cr)}.home .hr>.panel:first-child{margin-top:0}}
 </style>
 </head>
 <body>
@@ -1338,6 +1350,12 @@ const SYNC = (() => {
 /*@@NET-END@@*/
 /*@@UI-BEGIN@@*/
 {
+// Pocket Table lists every game in progress on its home page: ?applist=1 only tells it, then stops (no connecting,
+// no sound, nothing written). On the website there's no app to tell.
+if (/[?&]applist=1/.test(location.search)) {
+  let gs = {}; try { gs = JSON.parse(localStorage.getItem('saltmarket.games') || '{}') || {}; } catch (_) {}
+  tellOngoing(gs); throw new Error('applist: the list is told, nothing else runs');
+}
 const $ = s => document.querySelector(s);
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const {GOODS, SKIFF, HANDMAX, FLEET, opp, gname, handN, plural, sum} = E;
@@ -1345,7 +1363,7 @@ const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---------- prefs (this device only) ----------
 const LS = {get(k,d){ try{ const v=localStorage.getItem('saltmarket.'+k); return v==null?d:JSON.parse(v); }catch(e){ return d; } },
-            set(k,v){ try{ localStorage.setItem('saltmarket.'+k, JSON.stringify(v)); }catch(e){} }};
+            set(k,v){ try{ localStorage.setItem('saltmarket.'+k, JSON.stringify(v)); }catch(e){} if(k==='games') soonTell(); }};
 const prefs = Object.assign({coach:true, hide:true, gate:true, recap:true, flash:true, alerts:false, seen:{}}, LS.get('prefs',{}));
 const savePrefs = () => LS.set('prefs', prefs);
 savePrefs();
@@ -1522,9 +1540,9 @@ function render(prev){
   const top=`<header class="top"><button class="iconbtn" data-act="menu" aria-label="Menu">${ic('menu')}</button>
     <h1>SALTMARKET<small>${S.phase==='over'?'Match over':`Round ${S.round} · ${a?nm(a)+' to play':''}`} · ${modeLabel()}</small></h1>
     ${syncHTML()}<button class="iconbtn" data-act="rules" aria-label="Rules">${ic('book')}</button></header><div class="rule"></div>`;
-  if(G.table){ app.innerHTML = top + bannersHTML() + `<div class="tgrid"><div class="tstrips">${stripHTML('A',false)}${stripHTML('B',false)}</div><div class="tquay">${marketHTML()}</div><div class="tact">${tickerHTML()}${actPanelHTML()}</div><div class="tprices">${boardHTML()}</div></div>`; renderLayer(); runFx(prev); return; }
-  app.innerHTML = top + bannersHTML() + stripHTML(os,false) + tickerHTML() + boardHTML() + marketHTML()
-    + stripHTML(vs,true) + herdHTML(vs) + handHTML(vs) + coachHTML() + actPanelHTML();
+  if(G.table){ app.innerHTML = top + `<div class="head">${bannersHTML()}</div><div class="tgrid"><div class="tstrips">${stripHTML('A',false)}${stripHTML('B',false)}</div><div class="tquay">${marketHTML()}</div><div class="tact">${tickerHTML()}${actPanelHTML()}</div><div class="tprices">${boardHTML()}</div></div>`; renderLayer(); runFx(prev); return; }
+  app.innerHTML = top + `<div class="head">${bannersHTML()}${stripHTML(os,false)}${tickerHTML()}</div>`
+    + `<div class="pg"><div class="pg-a">${boardHTML()}${marketHTML()}</div><div class="pg-b">${stripHTML(vs,true)}${herdHTML(vs)}${handHTML(vs)}${coachHTML()}</div></div>` + actPanelHTML();
   renderLayer();
   runFx(prev);
 }
@@ -1650,8 +1668,8 @@ function homeHTML(){
    <path d="M0 196c20-5 40 5 60 0s40-5 60 0 40 5 60 0 40-5 60 0 40 5 60 0 40-5 60 0 40 5 60 0" fill="none" stroke="#5fd4dc" stroke-width="1.5" opacity=".4"/></svg>`;
   const list=Object.values(games).sort((a,b)=>(b.updated||0)-(a.updated||0));
   const snd=SND.available();
-  return `<div class="home">${NEAR.on?'<div class="approw"><button class="apphome" data-act="apphome">‹ All games</button></div>':''}${hero}<h1>Saltmarket</h1><p class="tag2">Two traders, one moonlit quay. Take, swap and sell before the prices fall.</p>
-   <div class="panel"><label for="myname" style="margin-top:0">Your name</label><input type="text" id="myname" maxlength="8" value="${esc(myName)}" placeholder="Up to 8 letters" autocomplete="off">
+  return `<div class="home"><div class="hl">${NEAR.on?'<div class="approw"><button class="apphome" data-act="apphome">‹ All games</button></div>':''}${hero}<h1>Saltmarket</h1><p class="tag2">Two traders, one moonlit quay. Take, swap and sell before the prices fall.</p></div>
+   <div class="hr"><div class="panel"><label for="myname" style="margin-top:0">Your name</label><input type="text" id="myname" maxlength="8" value="${esc(myName)}" placeholder="Up to 8 letters" autocomplete="off">
     <div class="grid2"><button class="btn main" data-act="hostnet">Host online</button><button class="btn main" data-act="joinnet">Join online</button>
      ${snd?'<button class="btn sea" data-act="hostsnd">Host by sound</button><button class="btn sea" data-act="joinsnd">Join by sound</button>':''}
      ${NEAR.on?'<button class="btn sea" data-act="hostnear">Host nearby</button><button class="btn sea" data-act="joinnear">Join nearby</button>':''}</div>
@@ -1665,7 +1683,7 @@ function homeHTML(){
     </details>
     <p class="sub" style="text-align:center;margin-bottom:0"><button data-act="primer" style="text-decoration:underline;color:var(--gold2);min-height:44px">How to play</button></p></div>
    ${list.length?`<div class="panel" style="margin-top:14px"><h3 class="ff" style="margin-top:0;color:var(--gold2)">Your games</h3>${list.map(g=>`<div class="grow"><div class="gi2"><b>${esc(g.names.A)} vs ${esc(g.names.B)}</b><span>${esc(g.sum||'')}</span><span class="sub">${g.role==='local'?'One phone':g.table?'Table · '+NEAR.word(g.gid):(g.net.internet?NEAR.word(g.gid):'')+(g.net.internet&&g.net.sound?' + ':'')+(g.net.sound?'Sound':'')+(!g.net.internet&&!g.net.sound?'Not linked':'')} · code <span class="code">${g.gid}</span></span></div><button class="pill" data-act="gopen" data-g="${g.gid}">Open</button><button class="pill ghost" data-act="gdel" data-g="${g.gid}" aria-label="Delete game">✕</button></div>`).join('')}</div>`:''}
-  </div>`;
+  </div></div>`;
 }
 
 // ---------- overlays ----------
@@ -2056,10 +2074,33 @@ function setState(N, local){
 function summarize(g,s){
   try{ if(!s){ const st=P.replay(g); s=st[st.length-1]; } }catch(e){ return; }
   const a=E.actor(s), n=g.names;
+  g.over = s.phase==='over'; g.act = g.over ? null : a;
   g.sum = s.phase==='over' ? `Finished: ${n[s.winner.who]} won ${s.pen[s.winner.who]}–${s.pen[E.opp(s.winner.who)]}`
     : !g.mySeat && !g.table && g.role==='join' ? 'Waiting for the host’s invite'
     : `Round ${s.round} · ${n[a]} to play · pennants ${s.pen.A}–${s.pen.B}`;
 }
+// The app's list of games in progress: one entry per unfinished game, the latest first.
+function ongoingList(gs){
+  return Object.values(gs||{}).filter(g=>g && g.gid && g.names).map(g=>{
+    if(!('over' in g)) summarize(g);
+    if(g.over || /^Finished/.test(g.sum||'')) return null;
+    const mode = g.role==='local' ? 'One device' : g.table ? 'Table' : NEAR.has(g.gid) ? 'Nearby' : 'Online';
+    const e = {id: g.gid, title: `${g.names.A} vs ${g.names.B}`, detail: (g.sum||'').replace(/ · [^·]* to play/, ''), mode, at: g.updated || 0};
+    if(mode!=='One device' && mode!=='Table' && g.mySeat && g.act) e.turn = g.act===g.mySeat;
+    return e;
+  }).filter(Boolean).sort((a,b)=>b.at-a.at).slice(0,20);
+}
+function tellOngoing(gs){ try{ const a = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.app; if(a) a.postMessage({op: 'ongoing', list: ongoingList(gs)}); }catch(_){} }
+let tellTimer = 0;
+function soonTell(){ clearTimeout(tellTimer); tellTimer = setTimeout(() => tellOngoing(games), 250); }
+// The app opens one of them: as its Open button in Your games does, from whatever is showing.
+window.__openSaved = id => {
+  if(!games[id]) return false;
+  ui.sheet = null; ui.pending = null;
+  if(G && G.gid===id && !ui.home){ render(); return true; }
+  if(G && !ui.home) goHome();
+  openGame(id); return true;
+};
 function saveStore(){ if(G && S){ G.updated=Date.now(); summarize(G,S); } LS.set('games',games); LS.set('cur', G && !ui.home ? G.gid : null); }
 function decorate(N){ N.names=Object.assign({},G.names); return N; }
 function makeGame(o){ const gid=o.gid||P.newGid();
@@ -2467,6 +2508,7 @@ window.__SM = { get G(){ return G; }, get S(){ return S; }, get games(){ return 
     else games[g].net.internet=true;
     LS.set('games',games); openGame(g);
   } else { const o=q.get('open'); const cur=(o&&games[o])?o:LS.get('cur',null); if(cur && games[cur]) openGame(cur); else render(); }
+  tellOngoing(games);
 }
 }
 /*@@UI-END@@*/
