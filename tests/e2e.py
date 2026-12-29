@@ -509,7 +509,7 @@ def changed(a, b):
     return sorted(k for k in set(a) | set(b) if val(a, k) != val(b, k))
 
 def t_appdelete(browser):
-    ctx = new_ctx(browser); ctx.add_init_script(APP_STUB); ph = Phone(ctx, 'app')
+    ctx = new_ctx(browser); ctx.add_init_script(APP_STUB); ctx.add_init_script("window.__appPlayer = {name: 'Rosalind'};"); ph = Phone(ctx, 'app')
     J = ph.ev
     def sent(op=None): return [m for m in J('() => window.__sent') if op is None or (m[1] or {}).get('op') == op]
     def tap(act, **data):     # a button the page draws (the nearby list comes from the app, so it's put here by hand)
@@ -591,6 +591,7 @@ def t_appdelete(browser):
     missing = []; ph.page.on('response', lambda r: r.status == 404 and missing.append(r.url))
     ph.page.goto(URL + 'icon-192.png'); before = J(STORE)          # a page of the game's origin that runs nothing
     ph.page.goto(URL + '?applist=1'); time.sleep(1.5); lst = J(STORE); posts = sent(); count = J('() => window.__count')
+    check('applist: the app\'s name is not applied there', json.loads(before.get('saltmarket.name') or '""') == 'Ana', before.get('saltmarket.name'))
     check('applist: writes nothing', lst == before, [k for k in set(lst) | set(before) if lst.get(k) != before.get(k)])
     check('applist: posts the list once, with canDelete', len(posts) == 1 and posts[0][1].get('op') == 'ongoing' and posts[0][1].get('canDelete') is True, posts)
     check('applist: starts nothing', not started(count) and not J('() => window.__SM') and not J('() => document.getElementById("app").innerHTML.trim()'), count)
@@ -626,8 +627,51 @@ def t_appdelete(browser):
     check('website: the ✕ deletes after its question', b not in W.ev('() => window.__SM.games') and W.page.locator('[data-act=gopen][data-g="%s"]' % b).count() == 0 and W.ev('() => window.__SM.ui.home'))
     no_errors('website', W); W.ctx.close()
 
+def t_appname(browser):
+    """Pocket Table's one name for every game (games-ios docs/LAYOUT.md 6): window.__appPlayer, the appplayer event, op 'name'."""
+    ctx = new_ctx(browser); ctx.add_init_script(APP_STUB); ctx.add_init_script("window.__appPlayer = {name: ''};"); ph = Phone(ctx, 'name')
+    J = ph.ev
+    def names(): return [m[1]['name'] for m in J('() => window.__sent') if m[1].get('op') == 'name']
+    def saved(): return json.loads(J("() => localStorage.getItem('saltmarket.name')") or '""')
+    def change(sel, v):       # typed into a box, then the box is left (the other player's box may be folded away)
+        J('([s, v]) => { const e = document.querySelector(s); e.value = v; e.dispatchEvent(new Event("input", {bubbles: true})); e.dispatchEvent(new Event("change", {bubbles: true})); }', [sel, v])
+    def app_name(n): J('n => { window.__appPlayer = {name: n}; window.dispatchEvent(new Event("appplayer")); }', n)
+    def home(): bar(ph); ph.click('[data-act=menu]'); ph.click('[data-act=home]'); ph.page.wait_for_function('() => window.__SM.ui.home')
+    # the app has no name, nor has the game
+    ph.page.goto(URL); ph.page.wait_for_function('() => window.__SM')
+    check('name: nothing to tell at first', names() == [] and ph.page.input_value('#myname') == '', names())
+    change('#myname', 'Ana'); check('name: the player names themself: the app hears it', names() == ['Ana'] and saved() == 'Ana', names())
+    ph.click('[data-act=local]'); dismiss_primer(ph)
+    check('name: starting a game with it tells nothing more', names() == ['Ana'] and 'Ana' in J('() => Object.values(window.__SM.G.names)'), names())
+    bar(ph); ph.click('[data-act=menu]'); ph.page.fill('#rnB', 'Zed'); ph.click('[data-act=rename]')
+    check('name: renaming the players of a one-device game tells nothing', names() == ['Ana'] and J('() => window.__SM.G.names.B') == 'Zed', names())
+    home(); change('#name2', 'Bo'); check('name: the other player\'s box tells nothing', names() == ['Ana'], names())
+    ph.page.reload(); ph.page.wait_for_function('() => window.__SM'); time.sleep(0.3)
+    check('name: while the app has none, the saved name is told once at start', names() == ['Ana'], names())
+    # now the app has a name: cleaned and shortened as the name box does, saved, nothing told back
+    ctx.add_init_script("window.__appPlayer = {name: 'Rosalind Q!'};"); ph.page.reload(); ph.page.wait_for_function('() => window.__SM'); time.sleep(0.3)
+    check('name: the app\'s name fills the name box, cleaned and shortened', ph.page.input_value('#myname') == 'Rosalind' and saved() == 'Rosalind', (ph.page.input_value('#myname'), saved()))
+    check('name: and nothing is told back', names() == [], names())
+    ph.click('[data-act=local]'); dismiss_primer(ph); gid = J('() => window.__SM.G.gid')
+    check('name: a new game is under it', J('() => window.__SM.G.names.A') == 'Rosalind', J('() => window.__SM.G.names'))
+    app_name('Mo-2 ok')
+    check('name: a new app name is saved at once', saved() == 'Mo-2 ok' and names() == [], (saved(), names()))
+    check('name: a game already started keeps its names', J('() => window.__SM.G.names.A') == 'Rosalind')
+    home(); check('name: the home screen shows the new name', ph.page.input_value('#myname') == 'Mo-2 ok')
+    app_name('Una'); check('name: a name box on screen follows it', ph.page.input_value('#myname') == 'Una' and saved() == 'Una')
+    app_name(''); check('name: an empty app name changes nothing', ph.page.input_value('#myname') == 'Una' and saved() == 'Una' and names() == [])
+    ph.click('[data-act=hostnear]'); dismiss_primer(ph)
+    check('name: hosting nearby uses it', J('() => window.__SM.G.names[window.__SM.G.hostSeat]') == 'Una' and names() == [], (J('() => window.__SM.G.names'), names()))
+    home(); change('#myname', ' Tess*#'); check('name: the player changes it in the game: the app hears it cleaned', names() == ['Tess'] and saved() == 'Tess', names())
+    ph.click('[data-act=local]'); dismiss_primer(ph); check('name: told once', names() == ['Tess'], names())
+    no_errors('name', ph); ctx.close()
+    # the website: no app, so no name from it and nothing posted (the page would throw on a missing bridge otherwise)
+    W = Phone(new_ctx(browser), 'webname'); W.page.goto(URL); W.page.fill('#myname', 'Ana'); W.click('[data-act=local]'); dismiss_primer(W)
+    check('name: the website saves the typed name as before', json.loads(W.ev("() => localStorage.getItem('saltmarket.name')")) == 'Ana' and W.ev('() => window.__SM.G.names.A') == 'Ana')
+    no_errors('webname', W); W.ctx.close()
+
 TESTS = [('onephone', lambda pw, b: t_onephone_full(b)), ('online', lambda pw, b: t_online(b)), ('upgrade', lambda pw, b: t_upgrade(b)),
-         ('alerts', lambda pw, b: t_alerts(b)), ('relay', lambda pw, b: t_relay(b)), ('seat', lambda pw, b: t_seat(b)), ('reopen', lambda pw, b: t_reopen(pw)), ('offline', lambda pw, b: t_offline(b)), ('appdelete', lambda pw, b: t_appdelete(b)),
+         ('alerts', lambda pw, b: t_alerts(b)), ('relay', lambda pw, b: t_relay(b)), ('seat', lambda pw, b: t_seat(b)), ('reopen', lambda pw, b: t_reopen(pw)), ('offline', lambda pw, b: t_offline(b)), ('appdelete', lambda pw, b: t_appdelete(b)), ('appname', lambda pw, b: t_appname(b)),
          ('sound', lambda pw, b: t_sound(pw) or t_sound(pw, 'GGWAVE_PROTOCOL_AUDIBLE_FAST'))]
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel='chrome', headless=True)

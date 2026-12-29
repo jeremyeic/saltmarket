@@ -11,7 +11,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Saltmarket">
-<meta name="build" content="20261229-0925-9c3d9f55">
+<meta name="build" content="20261229-1105-8910a2a3">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -1379,6 +1379,17 @@ NEAR.alertTopic = () => prefs.alerts ? ALERT.topic(alertId()) : '';
 let games = LS.get('games', {}) || {};
 let G = null, S = null, stack = [], applied = 0;
 let myName = LS.get('name','');
+// Pocket Table's one name for every game (games-ios docs/LAYOUT.md 6): the app's name, cleaned and shortened as the
+// name box does, is this device's own player name and is saved as it. While the app has none, this one becomes it.
+// Names in games already started stay. On the website there's no app: nothing changes.
+const appRaw = () => String((window.__appPlayer || {}).name || '');
+function tellName(n){ try{ const a = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.app; if(a && n) a.postMessage({op: 'name', name: n}); }catch(_){} }
+if (appRaw()) { const n = P.cleanName(appRaw()); if (n && n !== myName) { myName = n; LS.set('name', myName); } }
+else if (myName) tellName(myName);
+addEventListener('appplayer', () => {
+  const n = P.cleanName(appRaw()); if (!n || n === myName) return;
+  myName = n; LS.set('name', myName); const el = $('#myname'); if (el) el.value = myName;
+});
 const ui = {shown:{}, sheet:null, gate:null, lastActor:null, overSeen:null, toastQ:[], lastFx:0, prevRects:null, home:true, joining:null, invite:null,
   hseat:'A', joinBox:false, quietUntil:0, tbase:null, recap:null, lastR:0, sel:{m:[],h:[],sk:0}, sg:null};
 const quiet = () => Date.now() < ui.quietUntil;
@@ -2346,7 +2357,7 @@ function refreshSync(){ const el=document.querySelector('.syncw'); if(el) el.out
 // ---------- events ----------
 function openSheet(s){ ui.sheet=s; renderLayer(); }
 function closeSheet(){ ui.sheet=null; renderLayer(); }
-function saveName(){ const el=$('#myname'); if(el){ myName=P.cleanName(el.value); LS.set('name',myName); } const e2=$('#name2'); if(e2) LS.set('name2',P.cleanName(e2.value)||'Player 2'); }
+function saveName(){ const el=$('#myname'); if(el){ const was=myName; myName=P.cleanName(el.value); LS.set('name',myName); if(myName!==was) tellName(myName); } const e2=$('#name2'); if(e2) LS.set('name2',P.cleanName(e2.value)||'Player 2'); }
 // Join a game by its code: as a player, or as the table (a device with no seat).
 function joinGame(code){
   const t=!!ui.asTable; ui.asTable=false; ui.joinBox=false;
@@ -2495,6 +2506,7 @@ document.addEventListener('click', ev=>{
   }
 });
 document.addEventListener('change', ev=>{
+  if(ev.target.id==='myname' && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.app) saveName();   // in the app, every game hears a new name at once
   if(ev.target.id==='sproto') SND.setOpt('proto', ev.target.value);
   if(ev.target.id==='svol') SND.setOpt('vol', +ev.target.value);
 });
