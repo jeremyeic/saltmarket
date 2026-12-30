@@ -670,7 +670,94 @@ def t_appname(browser):
     check('name: the website saves the typed name as before', json.loads(W.ev("() => localStorage.getItem('saltmarket.name')")) == 'Ana' and W.ev('() => window.__SM.G.names.A') == 'Ana')
     no_errors('webname', W); W.ctx.close()
 
-TESTS = [('onephone', lambda pw, b: t_onephone_full(b)), ('online', lambda pw, b: t_online(b)), ('upgrade', lambda pw, b: t_upgrade(b)),
+def t_report(browser):
+    """Report a problem (games-ios docs/LAYOUT.md 7): from home and from the menu, with a picture, kept while offline, and in the app."""
+    RELAY.reports.clear()
+    ph = Phone(new_ctx(browser), 'report'); J = ph.ev
+    def sheet(): return ph.page.locator('#report-sheet')
+    def send(text):
+        ph.page.locator('#report-sheet textarea').fill(text); ph.page.locator('#report-sheet .go').click()
+    def got(n, t=8):
+        t0 = time.time()
+        while time.time() - t0 < t and len(RELAY.reports) < n: time.sleep(0.1)
+        return len(RELAY.reports) >= n
+    ph.page.goto(URL); ph.page.wait_for_function('() => window.__SM')
+    build = J('() => document.querySelector("meta[name=build]").content')
+    ph.click('.home [data-act=report]'); check('report: the home screen opens the sheet', sheet().count() == 1 and ph.page.locator('#report-sheet h2').inner_text() == 'Report a problem')
+    check('report: Send waits for words', ph.page.locator('#report-sheet .go').is_disabled())
+    ph.page.locator('#report-sheet input[type=file]').set_input_files(os.path.join(ROOT, 'icon-512.png'))
+    ph.page.wait_for_function('() => { const i = document.querySelector("#report-sheet").shadowRoot.querySelector(".pic img"); return i && !i.hidden; }')
+    ph.shot('report-home')
+    send('The home screen looks odd'); ok = got(1)
+    r = RELAY.reports[0] if ok else {}
+    check('report: from home it reaches the relay', ok and r.get('game') == 'saltmarket' and r.get('where') == 'web' and r.get('text') == 'The home screen looks odd', {k: r.get(k) for k in ('game', 'where', 'text')})
+    check('report: with the build, the screen and the picture', r.get('build') == build and r.get('device', {}).get('w') == PHONE['width'] and (r.get('shot') or '').startswith('data:image/jpeg') and len(r['shot']) < 600000, (r.get('build'), build, len(r.get('shot') or '')))
+    check('report: at home the state says so', (r.get('state') or {}).get('home') is True and (r.get('state') or {}).get('game') is None, r.get('state'))
+    ph.page.wait_for_function('() => !document.querySelector("#report-sheet")', timeout=4000); check('report: the sheet closes after "Sent"', True)
+    # in a game, from the menu: the menu closes first, the game goes with it
+    ph.click('[data-act=local]'); dismiss_primer(ph); m0 = ph.moves(); a = choose(ph, random.Random(3)); ui_do(ph, a); wait_moves(ph, m0 + 1, 5)
+    bar(ph); ph.click('[data-act=menu]'); ph.click('.scrim [data-act=report]')
+    check('report: the menu closes, the sheet opens', sheet().count() == 1 and not J('() => window.__SM.ui.sheet'))
+    ph.page.keyboard.press('Escape'); check('report: Escape closes it', sheet().count() == 0)
+    J('() => { window.__SM.G.alertIds = {B: "alert-secret-1"}; window.__SM.G.nonce = "seat-secret-2"; }')
+    bar(ph); ph.click('[data-act=menu]'); ph.click('.scrim [data-act=report]'); send('A move went wrong'); ok = got(2); r = RELAY.reports[1] if ok else {}
+    g = (r.get('state') or {}).get('game') or {}
+    st = json.dumps(r.get('state') or {})
+    check('report: no seat or alert secrets go with it', ok and 'alert-secret-1' not in st and 'seat-secret-2' not in st and '"alertIds"' not in st and '"nonce"' not in st, st[:200])
+    check('report: from a game, its record goes with it', ok and g.get('gid') == J('() => window.__SM.G.gid') and len(g.get('moves', [])) == ph.moves() and (r.get('state') or {}).get('home') is False, (g.get('gid'), len(g.get('moves', []))))
+    # untick the game: only the words
+    bar(ph); ph.click('[data-act=menu]'); ph.click('.scrim [data-act=report]'); ph.page.locator('#report-sheet input.st').uncheck(); send('No game please'); ok = got(3)
+    check('report: unticked, no game goes', ok and RELAY.reports[2].get('state') is None and RELAY.reports[2].get('text') == 'No game please')
+    no_errors('report', ph)
+    # an error on the page is in the next report
+    J('() => setTimeout(() => { throw new Error("boom in a test"); })'); time.sleep(0.3)
+    bar(ph); ph.click('[data-act=menu]'); ph.click('.scrim [data-act=report]'); send('After an error'); ok = got(4)
+    check('report: recent errors go with it', ok and any('boom in a test' in e for e in RELAY.reports[3].get('errors', [])), RELAY.reports[3].get('errors') if ok else None)
+    # keys typed into the sheet never reach the game
+    before = J('() => [window.__SM.G.moves.length, JSON.stringify(window.__SM.ui.sel), window.__SM.ui.sheet]')
+    bar(ph); ph.click('[data-act=menu]'); ph.click('.scrim [data-act=report]'); ph.page.locator('#report-sheet textarea').click()
+    for k in ['t', 'a', 'k', 'e', 'Space', 'Enter', '1', 'Backspace', 'ArrowLeft', 'u']: ph.page.keyboard.press(k)
+    typed = ph.page.locator('#report-sheet textarea').input_value()
+    check('report: typing in the sheet stays in the sheet', typed == 'take u\n', repr(typed))
+    ph.page.keyboard.press('Escape')
+    check('report: and the game is as it was', J('() => [window.__SM.G.moves.length, JSON.stringify(window.__SM.ui.sel), window.__SM.ui.sheet]') == before, before)
+    # an older relay (no /report yet) refuses it: kept, never "Sent"; one that says it isn't a report: refused, dropped
+    RELAY.report_status = 404
+    bar(ph); ph.click('[data-act=menu]'); ph.click('.scrim [data-act=report]'); send('An old relay')
+    ph.page.wait_for_function('() => /Kept on this device/.test(document.querySelector("#report-sheet").shadowRoot.querySelector(".say").textContent)', timeout=8000)
+    check('report: a relay without /report: kept, not "Sent"', len(json.loads(J("() => localStorage.getItem('report.queue.v1')") or '[]')) == 1)
+    ph.page.wait_for_function('() => !document.querySelector("#report-sheet")', timeout=5000)
+    RELAY.report_status = 400
+    bar(ph); ph.click('[data-act=menu]'); ph.click('.scrim [data-act=report]'); send('Not a report')
+    ph.page.wait_for_function('() => /refused/.test(document.querySelector("#report-sheet").shadowRoot.querySelector(".say").textContent)', timeout=8000)
+    check('report: refused as not a report: dropped, says so', J("() => localStorage.getItem('report.queue.v1')") is None)
+    RELAY.report_status = 0
+    ph.page.wait_for_function('() => !document.querySelector("#report-sheet")', timeout=5000)
+    # no internet: kept on the device, sent on the next load once it's back
+    RELAY.go_down()
+    bar(ph); ph.click('[data-act=menu]'); ph.click('.scrim [data-act=report]'); send('Sent while offline')
+    ph.page.wait_for_function('() => /Kept on this device/.test(document.querySelector("#report-sheet").shadowRoot.querySelector(".say").textContent)', timeout=8000)
+    check('report: offline, it is kept', len(RELAY.reports) == 4 and len(json.loads(J("() => localStorage.getItem('report.queue.v1')") or '[]')) == 1)
+    RELAY.come_up(); ph.page.reload(); ph.page.wait_for_function('() => window.__SM'); ok = got(5, 12)
+    check('report: back online, it goes by itself', ok and RELAY.reports[4].get('text') == 'Sent while offline' and J("() => localStorage.getItem('report.queue.v1')") is None)
+    ph.ctx.close()
+    # in the app: the app takes the picture and sends it (op snap, then op report)
+    ctx = new_ctx(browser); ctx.add_init_script(APP_STUB); A = Phone(ctx, 'appreport')
+    A.page.goto(URL); A.page.wait_for_function('() => window.__SM'); A.click('.home [data-act=report]')
+    A.page.wait_for_function('() => window.__sent.some(m => m[1].op === "snap")', timeout=3000)
+    A.ev('() => window.__reportSnapped("data:image/jpeg;base64,/9j/4AAQ")')
+    A.page.wait_for_selector('#report-sheet input.sh', timeout=3000)
+    check('report: in the app there is no file box, a picture box instead', A.page.locator('#report-sheet input[type=file]').count() == 0)
+    A.page.locator('#report-sheet textarea').fill('From the app'); A.page.locator('#report-sheet .go').click()
+    A.page.wait_for_function('() => window.__sent.some(m => m[1].op === "report")', timeout=3000)
+    m = [x[1] for x in A.ev('() => window.__sent') if x[1].get('op') == 'report'][0]
+    check('report: the app is handed it, picture asked for', m['report']['game'] == 'saltmarket' and m['report']['text'] == 'From the app' and m['shot'] is True and m['report']['where'] == 'app', m)
+    check('report: nothing went to the relay from the page', len(RELAY.reports) == 5)
+    A.ev('() => window.__reportDone({sent: true})'); A.page.wait_for_function('() => /Sent/.test(document.querySelector("#report-sheet").shadowRoot.querySelector(".say").textContent)', timeout=3000)
+    check('report: the app says sent: the sheet says so', True)
+    no_errors('appreport', A); ctx.close()
+
+TESTS = [('report', lambda pw, b: t_report(b)), ('onephone', lambda pw, b: t_onephone_full(b)), ('online', lambda pw, b: t_online(b)), ('upgrade', lambda pw, b: t_upgrade(b)),
          ('alerts', lambda pw, b: t_alerts(b)), ('relay', lambda pw, b: t_relay(b)), ('seat', lambda pw, b: t_seat(b)), ('reopen', lambda pw, b: t_reopen(pw)), ('offline', lambda pw, b: t_offline(b)), ('appdelete', lambda pw, b: t_appdelete(b)), ('appname', lambda pw, b: t_appname(b)),
          ('sound', lambda pw, b: t_sound(pw) or t_sound(pw, 'GGWAVE_PROTOCOL_AUDIBLE_FAST'))]
 with sync_playwright() as pw:

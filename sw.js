@@ -1,5 +1,5 @@
 // Saltmarket service worker. Pages: network first (so updates arrive), everything else: cache first.
-const CACHE = 'saltmarket-20261229-1105-8910a2a3';
+const CACHE = 'saltmarket-20261229-2207-bb9e985c';
 const LIB = 'https://cdn.jsdelivr.net/npm/ggwave@0.4.0/ggwave.js';
 const CORE = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 self.addEventListener('install', e => {
