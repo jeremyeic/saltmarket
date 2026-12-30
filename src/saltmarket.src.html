@@ -1586,7 +1586,7 @@ const ui = {shown:{}, sheet:null, gate:null, lastActor:null, overSeen:null, toas
   hseat:'A', joinBox:false, quietUntil:0, tbase:null, recap:null, lastR:0, sel:{m:[],h:[],sk:0}, sg:null};
 // Report a problem (games-ios docs/LAYOUT.md section 7): the open game's record, the prefs and the screen go with it
 REPORT.setup({game: 'saltmarket', name: () => myName,
-  state: () => ({home: ui.home, sheet: ui.sheet && ui.sheet.k, gate: ui.gate, cur: G && G.gid, prefs, game: G || null, count: Object.keys(games).length})});
+  state: () => ({home: ui.home, sheet: ui.sheet && ui.sheet.k, gate: ui.gate, cur: G && G.gid, prefs, game: G ? {...G, sentA: G.sentA ? 'set' : G.sentA} : null, count: Object.keys(games).length})});
 const quiet = () => Date.now() < ui.quietUntil;
 const clearSel = () => { ui.sel = {m:[],h:[],sk:0}; };
 

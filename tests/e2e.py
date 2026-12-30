@@ -699,11 +699,11 @@ def t_report(browser):
     bar(ph); ph.click('[data-act=menu]'); ph.click('.scrim [data-act=report]')
     check('report: the menu closes, the sheet opens', sheet().count() == 1 and not J('() => window.__SM.ui.sheet'))
     ph.page.keyboard.press('Escape'); check('report: Escape closes it', sheet().count() == 0)
-    J('() => { window.__SM.G.alertIds = {B: "alert-secret-1"}; window.__SM.G.nonce = "seat-secret-2"; }')
+    J('() => { window.__SM.G.alertIds = {B: "alert-secret-1"}; window.__SM.G.nonce = "seat-secret-2"; window.__SM.G.sentA = "alert-secret-3"; }')
     bar(ph); ph.click('[data-act=menu]'); ph.click('.scrim [data-act=report]'); send('A move went wrong'); ok = got(2); r = RELAY.reports[1] if ok else {}
     g = (r.get('state') or {}).get('game') or {}
     st = json.dumps(r.get('state') or {})
-    check('report: no seat or alert secrets go with it', ok and 'alert-secret-1' not in st and 'seat-secret-2' not in st and '"alertIds"' not in st and '"nonce"' not in st, st[:200])
+    check('report: no seat or alert secrets go with it', ok and 'alert-secret-1' not in st and 'seat-secret-2' not in st and 'alert-secret-3' not in st and '"alertIds"' not in st and '"nonce"' not in st, st[:200])
     check('report: from a game, its record goes with it', ok and g.get('gid') == J('() => window.__SM.G.gid') and len(g.get('moves', [])) == ph.moves() and (r.get('state') or {}).get('home') is False, (g.get('gid'), len(g.get('moves', []))))
     # untick the game: only the words
     bar(ph); ph.click('[data-act=menu]'); ph.click('.scrim [data-act=report]'); ph.page.locator('#report-sheet input.st').uncheck(); send('No game please'); ok = got(3)
